@@ -1,0 +1,19 @@
+<lint-module
+    format="1"
+    dir="/home/antigravity/K1ngBronxo/Lockin/modules/lockin-ssh/android"
+    name=":lockin-ssh"
+    type="LIBRARY"
+    maven="com.k1ngbronxo.lockin.ssh:lockin-ssh:1.0.0"
+    agpVersion="8.6.0"
+    buildFolder="build"
+    bootClassPath="/opt/android-sdk/platforms/android-35/android.jar:/opt/android-sdk/build-tools/34.0.0/core-lambda-stubs.jar"
+    javaSourceLevel="17"
+    compileTarget="android-35"
+    neverShrinking="true">
+  <lintOptions
+      abortOnError="true"
+      absolutePaths="true"
+      checkReleaseBuilds="true"
+      explainIssues="true"/>
+  <variant name="release"/>
+</lint-module>

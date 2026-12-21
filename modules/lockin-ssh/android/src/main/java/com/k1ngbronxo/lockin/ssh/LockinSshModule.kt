@@ -18,10 +18,12 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
+import java.security.Security
 import java.util.UUID
 import java.util.Vector
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import org.bouncycastle.jce.provider.BouncyCastleProvider
 
 private class PasswordlessUserInfo : UserInfo {
   override fun getPassphrase(): String? = null
@@ -51,6 +53,14 @@ private data class ActiveShell(
 )
 
 class LockinSshModule : Module() {
+  init {
+    try {
+      Security.removeProvider("BC")
+      Security.insertProviderAt(BouncyCastleProvider(), 1)
+    } catch (_: Exception) {
+    }
+  }
+
   private val sessions = ConcurrentHashMap<String, ActiveSshSession>()
   private val shells = ConcurrentHashMap<String, ActiveShell>()
   private val cancelledUploads = ConcurrentHashMap.newKeySet<String>()

@@ -1,0 +1,16 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /home/antigravity/K1ngBronxo/Lockin/modules/lockin-ssh/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest4380249496071891687.xml:2:13-83
+INJECTED from /home/antigravity/K1ngBronxo/Lockin/modules/lockin-ssh/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest4380249496071891687.xml:2:13-83
+	package
+		INJECTED from /home/antigravity/K1ngBronxo/Lockin/modules/lockin-ssh/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest4380249496071891687.xml
+	xmlns:android
+		ADDED from /home/antigravity/K1ngBronxo/Lockin/modules/lockin-ssh/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest4380249496071891687.xml:2:23-81
+uses-sdk
+INJECTED from /home/antigravity/K1ngBronxo/Lockin/modules/lockin-ssh/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest4380249496071891687.xml reason: use-sdk injection requested
+INJECTED from /home/antigravity/K1ngBronxo/Lockin/modules/lockin-ssh/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest4380249496071891687.xml
+INJECTED from /home/antigravity/K1ngBronxo/Lockin/modules/lockin-ssh/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest4380249496071891687.xml
+	android:targetSdkVersion
+		INJECTED from /home/antigravity/K1ngBronxo/Lockin/modules/lockin-ssh/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest4380249496071891687.xml
+	android:minSdkVersion
+		INJECTED from /home/antigravity/K1ngBronxo/Lockin/modules/lockin-ssh/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest4380249496071891687.xml

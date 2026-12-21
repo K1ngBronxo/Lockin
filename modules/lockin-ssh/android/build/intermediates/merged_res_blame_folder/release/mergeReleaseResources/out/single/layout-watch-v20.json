@@ -1,0 +1,10 @@
+[
+    {
+        "merged": "com.k1ngbronxo.lockin.ssh.lockin-ssh-release-48:/layout-watch-v20/abc_alert_dialog_button_bar_material.xml",
+        "source": "com.k1ngbronxo.lockin.ssh.lockin-ssh-appcompat-1.6.1-12:/layout-watch-v20/abc_alert_dialog_button_bar_material.xml"
+    },
+    {
+        "merged": "com.k1ngbronxo.lockin.ssh.lockin-ssh-release-48:/layout-watch-v20/abc_alert_dialog_title_material.xml",
+        "source": "com.k1ngbronxo.lockin.ssh.lockin-ssh-appcompat-1.6.1-12:/layout-watch-v20/abc_alert_dialog_title_material.xml"
+    }
+]
