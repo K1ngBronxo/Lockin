@@ -35,7 +35,8 @@
     },
     "plugins": [
       "expo-document-picker",
-      "expo-font"
+      "expo-font",
+      "./plugins/withPackagingExcludes"
     ]
   }
 }
