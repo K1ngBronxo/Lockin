@@ -13,3 +13,5 @@ dist/
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+/modules/**/build/
+*.apk

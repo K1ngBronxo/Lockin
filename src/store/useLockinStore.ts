@@ -2,15 +2,18 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { create } from 'zustand'
 import { instaboxApi, type InstaboxMachine } from '../services/instaboxApi'
 import { parseSshHostUrl, sshClient } from '../services/sshClient'
-import { DARK_PALETTE, LIGHT_PALETTE, type ThemeMode, type ThemePalette } from '../theme/tokens'
+import type { ThemePreference } from '../theme/tokens'
 
 const RECENT_HOSTS_KEY = '@lockin/recent_hosts_v1'
-const THEME_KEY = '@lockin/theme_v1'
 const INSTABOX_TOKEN_KEY = '@lockin/instabox_token_v1'
+const PREFS_KEY = '@lockin/prefs_v2'
+const LEGACY_THEME_KEY = '@lockin/theme_v1'
 
-export type TabKey = 'files' | 'terminal' | 'live' | 'settings'
-export type IslandState = 'idle' | 'compact' | 'split' | 'expanded'
+export type TabKey = 'files' | 'terminal' | 'monitor' | 'settings'
 export type MachineAction = 'resume' | 'start' | 'suspend' | 'stop' | 'restart'
+export type Tone = 'neutral' | 'positive' | 'negative' | 'progress'
+export type FileSort = 'name' | 'size' | 'modified'
+export type FileView = 'list' | 'grid'
 
 export interface RecentHost {
   id: string
@@ -18,6 +21,8 @@ export interface RecentHost {
   username: string
   port: number
   lastConnectedAt: number
+  label?: string
+  pinned?: boolean
 }
 
 export interface ActiveSession {
@@ -27,6 +32,7 @@ export interface ActiveSession {
   username: string
   homeDir: string
   latencyMs: number
+  connectedAt: number
 }
 
 export interface TransferItem {
@@ -42,10 +48,64 @@ export interface TransferItem {
   error?: string
 }
 
+export interface ActivityEvent {
+  id: string
+  at: number
+  text: string
+  tone: Tone
+}
+
+export interface StatusNotice {
+  text: string
+  tone: Tone
+}
+
+export interface Snippet {
+  id: string
+  label: string
+  command: string
+}
+
+export interface Prefs {
+  theme: ThemePreference
+  haptics: boolean
+  terminalFontSize: number
+  streamPort: number
+  fileView: FileView
+  fileSort: FileSort
+  showHidden: boolean
+  /** Bookmarked remote paths, keyed by `user@host:port` */
+  bookmarks: Record<string, string[]>
+  snippets: Snippet[]
+}
+
+const DEFAULT_SNIPPETS: Snippet[] = [
+  { id: 's-df', label: 'Disk usage', command: 'df -h' },
+  { id: 's-mem', label: 'Memory', command: 'free -h' },
+  { id: 's-top', label: 'Top processes', command: 'ps aux --sort=-%cpu | head -n 12' },
+  { id: 's-ports', label: 'Listening ports', command: 'ss -tulpn' },
+  { id: 's-logs', label: 'System log', command: 'journalctl -n 50 --no-pager' },
+]
+
+export const DEFAULT_PREFS: Prefs = {
+  theme: 'system',
+  haptics: true,
+  terminalFontSize: 13,
+  streamPort: 6080,
+  fileView: 'list',
+  fileSort: 'name',
+  showHidden: false,
+  bookmarks: {},
+  snippets: DEFAULT_SNIPPETS,
+}
+
+export function hostKey(s: { username: string; host: string; port: number }) {
+  return `${s.username}@${s.host}:${s.port}`
+}
+
 interface LockinStore {
   hydrated: boolean
-  theme: ThemeMode
-  palette: ThemePalette
+  prefs: Prefs
   activeTab: TabKey
 
   recentHosts: RecentHost[]
@@ -53,7 +113,6 @@ interface LockinStore {
   connecting: boolean
   connectError: string | null
 
-  // InstaBox Cloud Control (wake/resume/pause/stop/restart)
   instaboxToken: string
   instaboxUserEmail: string | null
   instaboxMachines: InstaboxMachine[]
@@ -61,25 +120,31 @@ interface LockinStore {
   instaboxBusyId: string | null
   instaboxError: string | null
 
-  islandState: IslandState
-  islandBannerText: string | null
-  notchMode: 'a07-notch' | 'below-notch'
-  streamActive: boolean
-  streamPort: number
-  terminalFontSize: number
+  /** Transient message in the status strip */
+  notice: StatusNotice | null
+  /** Persistent-for-session activity log shown in the Activity sheet */
+  events: ActivityEvent[]
+  activityOpen: boolean
+
+  /** Screen stream tunnel (lives here so it survives tab switches) */
+  streamLocalPort: number | null
+
+  /** Pending request from other screens for the terminal to run a command */
+  terminalRequest: { id: number; command: string } | null
 
   transfers: TransferItem[]
-  transfersPaused: boolean
 
   hydrate: () => Promise<void>
-  setTheme: (mode: ThemeMode) => Promise<void>
-  toggleTheme: () => Promise<void>
+  setPrefs: (patch: Partial<Prefs>) => void
   setActiveTab: (tab: TabKey) => void
-  setIslandState: (state: IslandState) => void
-  setNotchMode: (mode: 'a07-notch' | 'below-notch') => void
-  setStreamActive: (active: boolean) => void
-  setStreamPort: (port: number) => void
-  setTerminalFontSize: (size: number) => void
+  setActivityOpen: (open: boolean) => void
+  setStreamLocalPort: (port: number | null) => void
+  runInTerminal: (command: string) => void
+  consumeTerminalRequest: () => void
+
+  toggleBookmark: (path: string) => void
+  addSnippet: (label: string, command: string) => void
+  removeSnippet: (id: string) => void
 
   saveInstaboxToken: (token: string) => Promise<boolean>
   clearInstaboxToken: () => Promise<void>
@@ -91,12 +156,11 @@ interface LockinStore {
   disconnect: () => Promise<void>
   refreshLatency: () => Promise<void>
   removeRecentHost: (id: string) => Promise<void>
+  togglePinHost: (id: string) => Promise<void>
+  renameHost: (id: string, label: string) => Promise<void>
   clearRecentHosts: () => Promise<void>
 
-  enqueueUploads: (
-    files: Array<{ name: string; uri: string; size: number }>,
-    destDir: string,
-  ) => Promise<void>
+  enqueueUploads: (files: Array<{ name: string; uri: string; size: number }>, destDir: string) => Promise<void>
   updateUploadProgress: (
     transferId: string,
     bytesSent: number,
@@ -107,438 +171,456 @@ interface LockinStore {
   cancelTransfer: (transferId: string) => Promise<void>
   cancelAllTransfers: () => Promise<void>
   clearFinishedTransfers: () => void
-  flashIslandMessage: (message: string, durationMs?: number) => void
+
+  /** Show a short message in the status strip and log it */
+  notify: (text: string, tone?: Tone, durationMs?: number) => void
+  /** Show a sticky progress message (cleared with `clearNotice`) */
+  setProgressNotice: (text: string) => void
+  clearNotice: () => void
+  clearEvents: () => void
 }
 
-let bannerTimer: ReturnType<typeof setTimeout> | null = null
+let noticeTimer: ReturnType<typeof setTimeout> | null = null
+let prefsTimer: ReturnType<typeof setTimeout> | null = null
+let eventSeq = 0
 
-export const useLockinStore = create<LockinStore>((set, get) => ({
-  hydrated: false,
-  theme: 'light',
-  palette: LIGHT_PALETTE,
-  activeTab: 'files',
+function persistHosts(hosts: RecentHost[]) {
+  return AsyncStorage.setItem(RECENT_HOSTS_KEY, JSON.stringify(hosts)).catch(() => {})
+}
 
-  recentHosts: [],
-  session: null,
-  connecting: false,
-  connectError: null,
+function sortHosts(hosts: RecentHost[]) {
+  return [...hosts].sort(
+    (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.lastConnectedAt - a.lastConnectedAt,
+  )
+}
 
-  instaboxToken: '',
-  instaboxUserEmail: null,
-  instaboxMachines: [],
-  instaboxLoading: false,
-  instaboxBusyId: null,
-  instaboxError: null,
+export const useLockinStore = create<LockinStore>((set, get) => {
+  const log = (text: string, tone: Tone = 'neutral') => {
+    eventSeq += 1
+    const ev: ActivityEvent = { id: `ev-${Date.now()}-${eventSeq}`, at: Date.now(), text, tone }
+    set((s) => ({ events: [ev, ...s.events].slice(0, 80) }))
+  }
 
-  islandState: 'idle',
-  islandBannerText: null,
-  notchMode: 'a07-notch',
-  streamActive: false,
-  streamPort: 6080,
-  terminalFontSize: 12,
+  return {
+    hydrated: false,
+    prefs: DEFAULT_PREFS,
+    activeTab: 'files',
 
-  transfers: [],
-  transfersPaused: false,
+    recentHosts: [],
+    session: null,
+    connecting: false,
+    connectError: null,
 
-  hydrate: async () => {
-    try {
-      const [rawTheme, rawHosts, rawToken] = await Promise.all([
-        AsyncStorage.getItem(THEME_KEY),
-        AsyncStorage.getItem(RECENT_HOSTS_KEY),
-        AsyncStorage.getItem(INSTABOX_TOKEN_KEY),
-      ])
-      const theme: ThemeMode = rawTheme === 'dark' ? 'dark' : 'light'
-      let recentHosts: RecentHost[] = []
-      if (rawHosts) {
-        const parsed = JSON.parse(rawHosts) as RecentHost[]
-        if (Array.isArray(parsed)) recentHosts = parsed
+    instaboxToken: '',
+    instaboxUserEmail: null,
+    instaboxMachines: [],
+    instaboxLoading: false,
+    instaboxBusyId: null,
+    instaboxError: null,
+
+    notice: null,
+    events: [],
+    activityOpen: false,
+    streamLocalPort: null,
+    terminalRequest: null,
+
+    transfers: [],
+
+    hydrate: async () => {
+      try {
+        const [rawPrefs, rawHosts, rawToken, legacyTheme] = await Promise.all([
+          AsyncStorage.getItem(PREFS_KEY),
+          AsyncStorage.getItem(RECENT_HOSTS_KEY),
+          AsyncStorage.getItem(INSTABOX_TOKEN_KEY),
+          AsyncStorage.getItem(LEGACY_THEME_KEY),
+        ])
+        let prefs: Prefs = { ...DEFAULT_PREFS }
+        if (rawPrefs) {
+          const parsed = JSON.parse(rawPrefs) as Partial<Prefs>
+          prefs = { ...prefs, ...parsed }
+        } else if (legacyTheme === 'dark' || legacyTheme === 'light') {
+          prefs.theme = legacyTheme
+        }
+        let recentHosts: RecentHost[] = []
+        if (rawHosts) {
+          const parsed = JSON.parse(rawHosts) as RecentHost[]
+          if (Array.isArray(parsed)) recentHosts = sortHosts(parsed)
+        }
+        const instaboxToken = rawToken?.trim() || ''
+        set({ hydrated: true, prefs, recentHosts, instaboxToken })
+        if (instaboxToken) void get().refreshInstaboxMachines()
+      } catch {
+        set({ hydrated: true })
       }
-      const instaboxToken = rawToken?.trim() || ''
-      set({
-        hydrated: true,
-        theme,
-        palette: theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE,
-        recentHosts,
-        instaboxToken,
-      })
-      if (instaboxToken) {
-        void get().refreshInstaboxMachines()
+    },
+
+    setPrefs: (patch) => {
+      set((s) => ({ prefs: { ...s.prefs, ...patch } }))
+      if (prefsTimer) clearTimeout(prefsTimer)
+      prefsTimer = setTimeout(() => {
+        void AsyncStorage.setItem(PREFS_KEY, JSON.stringify(get().prefs)).catch(() => {})
+      }, 250)
+    },
+
+    setActiveTab: (activeTab) => set({ activeTab }),
+    setActivityOpen: (activityOpen) => set({ activityOpen }),
+    setStreamLocalPort: (streamLocalPort) => set({ streamLocalPort }),
+    runInTerminal: (command) =>
+      set((s) => ({ terminalRequest: { id: (s.terminalRequest?.id ?? 0) + 1, command }, activeTab: 'terminal' })),
+    consumeTerminalRequest: () => set({ terminalRequest: null }),
+
+    toggleBookmark: (path) => {
+      const session = get().session
+      if (!session) return
+      const key = hostKey(session)
+      const current = get().prefs.bookmarks[key] ?? []
+      const next = current.includes(path) ? current.filter((p) => p !== path) : [...current, path]
+      get().setPrefs({ bookmarks: { ...get().prefs.bookmarks, [key]: next } })
+    },
+
+    addSnippet: (label, command) => {
+      const snippet: Snippet = { id: `s-${Date.now()}`, label: label.trim() || command.trim(), command: command.trim() }
+      if (!snippet.command) return
+      get().setPrefs({ snippets: [...get().prefs.snippets, snippet] })
+    },
+
+    removeSnippet: (id) => {
+      get().setPrefs({ snippets: get().prefs.snippets.filter((s) => s.id !== id) })
+    },
+
+    saveInstaboxToken: async (token) => {
+      const clean = token.trim()
+      if (!clean) return false
+      set({ instaboxLoading: true, instaboxError: null })
+      try {
+        const me = await instaboxApi.verifyToken(clean)
+        const machines = await instaboxApi.listMachines(clean)
+        await AsyncStorage.setItem(INSTABOX_TOKEN_KEY, clean)
+        set({
+          instaboxToken: clean,
+          instaboxUserEmail: me.email || me.name || 'Linked',
+          instaboxMachines: machines,
+          instaboxLoading: false,
+          instaboxError: null,
+        })
+        get().notify('InstaBox linked', 'positive')
+        return true
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Invalid InstaBox key or token'
+        set({ instaboxLoading: false, instaboxError: msg })
+        return false
       }
-    } catch {
-      set({ hydrated: true })
-    }
-  },
+    },
 
-  setTheme: async (mode) => {
-    set({
-      theme: mode,
-      palette: mode === 'dark' ? DARK_PALETTE : LIGHT_PALETTE,
-    })
-    try {
-      await AsyncStorage.setItem(THEME_KEY, mode)
-    } catch {
-      // ignore
-    }
-  },
+    clearInstaboxToken: async () => {
+      await AsyncStorage.removeItem(INSTABOX_TOKEN_KEY).catch(() => {})
+      set({ instaboxToken: '', instaboxUserEmail: null, instaboxMachines: [], instaboxError: null })
+      log('InstaBox unlinked')
+    },
 
-  toggleTheme: async () => {
-    const next: ThemeMode = get().theme === 'light' ? 'dark' : 'light'
-    await get().setTheme(next)
-  },
-
-  setActiveTab: (activeTab) => set({ activeTab }),
-  setIslandState: (islandState) => set({ islandState }),
-  setNotchMode: (notchMode) => set({ notchMode }),
-  setStreamActive: (streamActive) =>
-    set((s) => ({
-      streamActive,
-      islandState: streamActive && s.islandState === 'idle' ? 'split' : s.islandState,
-    })),
-  setStreamPort: (streamPort) => set({ streamPort }),
-  setTerminalFontSize: (terminalFontSize) => set({ terminalFontSize }),
-
-  saveInstaboxToken: async (token) => {
-    const clean = token.trim()
-    if (!clean) return false
-    set({ instaboxLoading: true, instaboxError: null })
-    try {
-      const me = await instaboxApi.verifyToken(clean)
-      const machines = await instaboxApi.listMachines(clean)
-      await AsyncStorage.setItem(INSTABOX_TOKEN_KEY, clean)
-      set({
-        instaboxToken: clean,
-        instaboxUserEmail: me.email || me.name || 'Linked',
-        instaboxMachines: machines,
-        instaboxLoading: false,
-        instaboxError: null,
-      })
-      get().flashIslandMessage('InstaBox linked', 2200)
-      return true
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Invalid InstaBox key or OAuth token.'
-      set({ instaboxLoading: false, instaboxError: msg })
-      return false
-    }
-  },
-
-  clearInstaboxToken: async () => {
-    try {
-      await AsyncStorage.removeItem(INSTABOX_TOKEN_KEY)
-    } catch {
-      // ignore
-    }
-    set({
-      instaboxToken: '',
-      instaboxUserEmail: null,
-      instaboxMachines: [],
-      instaboxError: null,
-    })
-  },
-
-  refreshInstaboxMachines: async () => {
-    const token = get().instaboxToken
-    if (!token) return
-    set({ instaboxLoading: true, instaboxError: null })
-    try {
-      const machines = await instaboxApi.listMachines(token)
-      set({ instaboxMachines: machines, instaboxLoading: false })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to fetch InstaBox machines.'
-      set({ instaboxLoading: false, instaboxError: msg })
-    }
-  },
-
-  controlInstaboxMachine: async (machine, action) => {
-    const token = get().instaboxToken
-    if (!token) return false
-    set({ instaboxBusyId: machine.id, instaboxError: null })
-
-    const actionLabels: Record<MachineAction, string> = {
-      resume: `Resuming ${machine.name}...`,
-      start: `Starting ${machine.name}...`,
-      suspend: `Pausing ${machine.name}...`,
-      stop: `Stopping ${machine.name}...`,
-      restart: `Restarting ${machine.name}...`,
-    }
-
-    set({ islandBannerText: actionLabels[action], islandState: 'compact' })
-
-    try {
-      const onPhase = (phase: string) => {
-        set({ islandBannerText: `${machine.name} • ${phase}` })
+    refreshInstaboxMachines: async () => {
+      const token = get().instaboxToken
+      if (!token) return
+      set({ instaboxLoading: true, instaboxError: null })
+      try {
+        const machines = await instaboxApi.listMachines(token)
+        set({ instaboxMachines: machines, instaboxLoading: false })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to fetch InstaBox machines'
+        set({ instaboxLoading: false, instaboxError: msg })
       }
+    },
 
-      if (action === 'restart') {
-        await instaboxApi.restartMachine(token, machine, onPhase)
-      } else if (action === 'resume') {
-        await instaboxApi.wakeOrResumeMachine(token, machine, onPhase)
-      } else {
-        await instaboxApi.runLifecycleAction(token, machine.id, action, onPhase)
+    controlInstaboxMachine: async (machine, action) => {
+      const token = get().instaboxToken
+      if (!token) return false
+      set({ instaboxBusyId: machine.id, instaboxError: null })
+
+      const verbs: Record<MachineAction, string> = {
+        resume: 'Resuming',
+        start: 'Starting',
+        suspend: 'Pausing',
+        stop: 'Stopping',
+        restart: 'Restarting',
       }
+      get().setProgressNotice(`${verbs[action]} ${machine.name}`)
 
-      await get().refreshInstaboxMachines()
+      try {
+        const onPhase = (phase: string) => get().setProgressNotice(`${machine.name} · ${phase}`)
+        if (action === 'restart') await instaboxApi.restartMachine(token, machine, onPhase)
+        else if (action === 'resume') await instaboxApi.wakeOrResumeMachine(token, machine, onPhase)
+        else await instaboxApi.runLifecycleAction(token, machine.id, action, onPhase)
 
-      // If we paused or stopped the currently connected SSH session, disconnect cleanly
-      const activeSession = get().session
-      if (
-        (action === 'suspend' || action === 'stop') &&
-        activeSession &&
-        (activeSession.host === machine.hostname || activeSession.host.includes(machine.name))
-      ) {
-        await get().disconnect()
-      }
+        await get().refreshInstaboxMachines()
 
-      set({ instaboxBusyId: null })
-      get().flashIslandMessage(
-        action === 'suspend'
-          ? `${machine.name} paused`
-          : action === 'stop'
-            ? `${machine.name} stopped`
-            : `${machine.name} online`,
-        2400,
-      )
-      return true
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : `Could not ${action} ${machine.name}.`
-      set({ instaboxBusyId: null, instaboxError: msg, islandBannerText: null, islandState: 'idle' })
-      return false
-    }
-  },
+        const active = get().session
+        if (
+          (action === 'suspend' || action === 'stop') &&
+          active &&
+          (active.host === machine.hostname || active.host.includes(machine.name))
+        ) {
+          await get().disconnect()
+        }
 
-  wakeAndConnectMachine: async (machine) => {
-    const token = get().instaboxToken
-    if (token && machine.state !== 'running') {
-      const ok = await get().controlInstaboxMachine(machine, 'resume')
-      if (!ok) return false
-    }
-    const targetHost = machine.hostname || machine.sshHost || `${machine.name}.instabox.sh`
-    return get().connectHost(`ssh root@${targetHost}`, 22, true)
-  },
-
-  connectHost: async (rawUrl, port, saveToHistory) => {
-    set({ connecting: true, connectError: null, islandState: 'compact' })
-    try {
-      const parsed = parseSshHostUrl(rawUrl, port)
-
-      // Auto-resume matching idle/paused/stopped InstaBox machine before dialing SSH
-      const { instaboxToken, instaboxMachines } = get()
-      if (instaboxToken && parsed.host) {
-        const matched = instaboxMachines.find(
-          (m) =>
-            (m.hostname && m.hostname.toLowerCase() === parsed.host.toLowerCase()) ||
-            parsed.host.toLowerCase().startsWith(`${m.name.toLowerCase()}.`),
+        set({ instaboxBusyId: null })
+        get().notify(
+          action === 'suspend'
+            ? `${machine.name} paused`
+            : action === 'stop'
+              ? `${machine.name} stopped`
+              : `${machine.name} is running`,
+          'positive',
         )
-        if (matched && matched.state !== 'running') {
-          set({ islandBannerText: `Waking ${matched.name}...` })
-          await instaboxApi.wakeOrResumeMachine(instaboxToken, matched, (phase) => {
-            set({ islandBannerText: `Waking ${matched.name} • ${phase}` })
-          })
-          void get().refreshInstaboxMachines()
+        return true
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : `Could not ${action} ${machine.name}`
+        set({ instaboxBusyId: null, instaboxError: msg })
+        get().notify(msg, 'negative', 4000)
+        return false
+      }
+    },
+
+    wakeAndConnectMachine: async (machine) => {
+      const token = get().instaboxToken
+      if (token && machine.state !== 'running') {
+        const ok = await get().controlInstaboxMachine(machine, 'resume')
+        if (!ok) return false
+      }
+      const targetHost = machine.hostname || machine.sshHost || `${machine.name}.instabox.sh`
+      return get().connectHost(`ssh root@${targetHost}`, 22, true)
+    },
+
+    connectHost: async (rawUrl, port, saveToHistory) => {
+      set({ connecting: true, connectError: null })
+      try {
+        const parsed = parseSshHostUrl(rawUrl, port)
+        get().setProgressNotice(`Connecting to ${parsed.host || 'host'}`)
+
+        const { instaboxToken, instaboxMachines } = get()
+        if (instaboxToken && parsed.host) {
+          const matched = instaboxMachines.find(
+            (m) =>
+              (m.hostname && m.hostname.toLowerCase() === parsed.host.toLowerCase()) ||
+              parsed.host.toLowerCase().startsWith(`${m.name.toLowerCase()}.`),
+          )
+          if (matched && matched.state !== 'running') {
+            get().setProgressNotice(`Waking ${matched.name}`)
+            await instaboxApi.wakeOrResumeMachine(instaboxToken, matched, (phase) => {
+              get().setProgressNotice(`Waking ${matched.name} · ${phase}`)
+            })
+            void get().refreshInstaboxMachines()
+          }
+        }
+
+        const result = await sshClient.connectPasswordless(rawUrl, parsed.port)
+
+        if (saveToHistory) {
+          const id = hostKey(result)
+          const prev = get().recentHosts.find((h) => h.id === id)
+          const others = get().recentHosts.filter((h) => h.id !== id)
+          const nextHosts = sortHosts([
+            {
+              id,
+              host: result.host,
+              username: result.username,
+              port: result.port,
+              lastConnectedAt: Date.now(),
+              label: prev?.label,
+              pinned: prev?.pinned,
+            },
+            ...others,
+          ]).slice(0, 12)
+          set({ recentHosts: nextHosts })
+          await persistHosts(nextHosts)
+        }
+
+        set({
+          session: { ...result, connectedAt: Date.now() },
+          connecting: false,
+          connectError: null,
+          activeTab: 'files',
+          transfers: [],
+          streamLocalPort: null,
+        })
+        get().notify(`Connected to ${result.host}`, 'positive')
+        return true
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to connect to SSH host'
+        set({ connecting: false, connectError: msg })
+        get().clearNotice()
+        log(`Connection failed: ${msg}`, 'negative')
+        return false
+      }
+    },
+
+    disconnect: async () => {
+      const session = get().session
+      if (session) {
+        const fwd = get().streamLocalPort
+        if (fwd) await sshClient.stopPortForward(session.sessionId, fwd).catch(() => {})
+        await sshClient.disconnect(session.sessionId).catch(() => {})
+        log(`Disconnected from ${session.host}`)
+      }
+      set({
+        session: null,
+        streamLocalPort: null,
+        transfers: [],
+        activeTab: 'files',
+        activityOpen: false,
+        terminalRequest: null,
+      })
+      get().clearNotice()
+    },
+
+    refreshLatency: async () => {
+      const session = get().session
+      if (!session) return
+      try {
+        const latencyMs = await sshClient.ping(session.sessionId)
+        set((s) => (s.session ? { session: { ...s.session, latencyMs } } : {}))
+      } catch {
+        // transient ping failure
+      }
+    },
+
+    removeRecentHost: async (id) => {
+      const next = get().recentHosts.filter((h) => h.id !== id)
+      set({ recentHosts: next })
+      await persistHosts(next)
+    },
+
+    togglePinHost: async (id) => {
+      const next = sortHosts(get().recentHosts.map((h) => (h.id === id ? { ...h, pinned: !h.pinned } : h)))
+      set({ recentHosts: next })
+      await persistHosts(next)
+    },
+
+    renameHost: async (id, label) => {
+      const next = get().recentHosts.map((h) => (h.id === id ? { ...h, label: label.trim() || undefined } : h))
+      set({ recentHosts: next })
+      await persistHosts(next)
+    },
+
+    clearRecentHosts: async () => {
+      set({ recentHosts: [] })
+      await AsyncStorage.removeItem(RECENT_HOSTS_KEY).catch(() => {})
+    },
+
+    enqueueUploads: async (files, destDir) => {
+      const session = get().session
+      if (!session || files.length === 0) return
+
+      const newItems: TransferItem[] = files.map((f, idx) => ({
+        id: `tx-${Date.now()}-${idx}`,
+        fileName: f.name,
+        localUri: f.uri,
+        destDir,
+        totalBytes: Math.max(1, f.size || 1),
+        bytesSent: 0,
+        percent: 0,
+        speedBytesPerSec: 0,
+        status: 'queued',
+      }))
+
+      set((s) => ({ transfers: [...newItems, ...s.transfers].slice(0, 40) }))
+      log(`Queued ${newItems.length} ${newItems.length === 1 ? 'upload' : 'uploads'} to ${destDir}`)
+
+      let done = 0
+      let failed = 0
+      for (const item of newItems) {
+        const current = get().transfers.find((t) => t.id === item.id)
+        if (!current || current.status === 'cancelled') continue
+
+        set((s) => ({
+          transfers: s.transfers.map((t) => (t.id === item.id ? { ...t, status: 'uploading' } : t)),
+        }))
+
+        try {
+          await sshClient.uploadFile(
+            session.sessionId,
+            item.id,
+            item.localUri,
+            item.destDir,
+            item.fileName,
+            item.totalBytes,
+          )
+          done += 1
+          set((s) => ({
+            transfers: s.transfers.map((t) =>
+              t.id === item.id ? { ...t, status: 'complete', percent: 100, bytesSent: t.totalBytes } : t,
+            ),
+          }))
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Upload failed'
+          const cancelled = msg.includes('UPLOAD_CANCELLED')
+          if (!cancelled) failed += 1
+          set((s) => ({
+            transfers: s.transfers.map((t) =>
+              t.id === item.id
+                ? { ...t, status: cancelled ? 'cancelled' : 'error', error: cancelled ? undefined : msg }
+                : t,
+            ),
+          }))
         }
       }
 
-      const result = await sshClient.connectPasswordless(rawUrl, parsed.port)
-
-      if (saveToHistory) {
-        const existing = get().recentHosts.filter(
-          (h) => !(h.host === result.host && h.username === result.username && h.port === result.port),
-        )
-        const nextHosts: RecentHost[] = [
-          {
-            id: `${result.username}@${result.host}:${result.port}`,
-            host: result.host,
-            username: result.username,
-            port: result.port,
-            lastConnectedAt: Date.now(),
-          },
-          ...existing,
-        ].slice(0, 8)
-        set({ recentHosts: nextHosts })
-        await AsyncStorage.setItem(RECENT_HOSTS_KEY, JSON.stringify(nextHosts))
+      const stillActive = get().transfers.some((t) => t.status === 'uploading' || t.status === 'queued')
+      if (!stillActive) {
+        if (failed > 0) get().notify(`${failed} of ${newItems.length} uploads failed`, 'negative', 3600)
+        else if (done > 0) get().notify(`Uploaded ${done} ${done === 1 ? 'file' : 'files'}`, 'positive')
+        else get().clearNotice()
       }
+    },
 
-      set({
-        session: result,
-        connecting: false,
-        connectError: null,
-        islandBannerText: null,
-        activeTab: 'files',
-        islandState: 'idle',
-      })
-      return true
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to connect to SSH host.'
-      set({
-        connecting: false,
-        connectError: msg,
-        islandBannerText: null,
-        islandState: 'idle',
-      })
-      return false
-    }
-  },
-
-  disconnect: async () => {
-    const session = get().session
-    if (session) {
-      try {
-        await sshClient.disconnect(session.sessionId)
-      } catch {
-        // ignore
-      }
-    }
-    set({
-      session: null,
-      streamActive: false,
-      transfers: [],
-      islandState: 'idle',
-      activeTab: 'files',
-    })
-  },
-
-  refreshLatency: async () => {
-    const session = get().session
-    if (!session) return
-    try {
-      const latencyMs = await sshClient.ping(session.sessionId)
-      set((s) => (s.session ? { session: { ...s.session, latencyMs } } : {}))
-    } catch {
-      // ignore transient ping failure
-    }
-  },
-
-  removeRecentHost: async (id) => {
-    const next = get().recentHosts.filter((h) => h.id !== id)
-    set({ recentHosts: next })
-    try {
-      await AsyncStorage.setItem(RECENT_HOSTS_KEY, JSON.stringify(next))
-    } catch {
-      // ignore
-    }
-  },
-
-  clearRecentHosts: async () => {
-    set({ recentHosts: [] })
-    try {
-      await AsyncStorage.removeItem(RECENT_HOSTS_KEY)
-    } catch {
-      // ignore
-    }
-  },
-
-  enqueueUploads: async (files, destDir) => {
-    const session = get().session
-    if (!session || files.length === 0) return
-
-    const newItems: TransferItem[] = files.map((f, idx) => ({
-      id: `tx-${Date.now()}-${idx}`,
-      fileName: f.name,
-      localUri: f.uri,
-      destDir,
-      totalBytes: Math.max(1, f.size || 1),
-      bytesSent: 0,
-      percent: 0,
-      speedBytesPerSec: 0,
-      status: 'queued',
-    }))
-
-    set((s) => ({
-      transfers: [...newItems, ...s.transfers].slice(0, 20),
-      islandState: 'compact',
-    }))
-
-    for (const item of newItems) {
-      const current = get().transfers.find((t) => t.id === item.id)
-      if (!current || current.status === 'cancelled') continue
-
+    updateUploadProgress: (transferId, bytesSent, totalBytes, percent, speedBytesPerSec) => {
       set((s) => ({
-        transfers: s.transfers.map((t) => (t.id === item.id ? { ...t, status: 'uploading' } : t)),
+        transfers: s.transfers.map((t) =>
+          t.id === transferId ? { ...t, bytesSent, totalBytes: Math.max(1, totalBytes), percent, speedBytesPerSec } : t,
+        ),
       }))
+    },
 
-      try {
-        await sshClient.uploadFile(
-          session.sessionId,
-          item.id,
-          item.localUri,
-          item.destDir,
-          item.fileName,
-          item.totalBytes,
-        )
-        set((s) => ({
-          transfers: s.transfers.map((t) =>
-            t.id === item.id
-              ? { ...t, status: 'complete', percent: 100, bytesSent: t.totalBytes }
-              : t,
-          ),
-        }))
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Upload failed'
-        const cancelled = msg.includes('UPLOAD_CANCELLED')
-        set((s) => ({
-          transfers: s.transfers.map((t) =>
-            t.id === item.id
-              ? { ...t, status: cancelled ? 'cancelled' : 'error', error: cancelled ? undefined : msg }
-              : t,
-          ),
-        }))
-      }
-    }
-
-    const stillActive = get().transfers.some((t) => t.status === 'uploading' || t.status === 'queued')
-    if (!stillActive) {
-      get().flashIslandMessage(`Sent ${newItems.length} ${newItems.length === 1 ? 'file' : 'files'}`, 2600)
-    }
-  },
-
-  updateUploadProgress: (transferId, bytesSent, totalBytes, percent, speedBytesPerSec) => {
-    set((s) => ({
-      transfers: s.transfers.map((t) =>
-        t.id === transferId
-          ? { ...t, bytesSent, totalBytes: Math.max(1, totalBytes), percent, speedBytesPerSec }
-          : t,
-      ),
-    }))
-  },
-
-  cancelTransfer: async (transferId) => {
-    await sshClient.cancelUpload(transferId)
-    set((s) => ({
-      transfers: s.transfers.map((t) =>
-        t.id === transferId && (t.status === 'uploading' || t.status === 'queued')
-          ? { ...t, status: 'cancelled' }
-          : t,
-      ),
-    }))
-  },
-
-  cancelAllTransfers: async () => {
-    const active = get().transfers.filter((t) => t.status === 'uploading' || t.status === 'queued')
-    for (const item of active) {
-      await sshClient.cancelUpload(item.id)
-    }
-    set((s) => ({
-      transfers: s.transfers.map((t) =>
-        t.status === 'uploading' || t.status === 'queued' ? { ...t, status: 'cancelled' } : t,
-      ),
-      islandState: 'idle',
-    }))
-  },
-
-  clearFinishedTransfers: () => {
-    set((s) => ({
-      transfers: s.transfers.filter((t) => t.status === 'uploading' || t.status === 'queued'),
-      islandState: 'idle',
-    }))
-  },
-
-  flashIslandMessage: (message, durationMs = 2400) => {
-    if (bannerTimer) clearTimeout(bannerTimer)
-    set({ islandBannerText: message, islandState: 'compact' })
-    bannerTimer = setTimeout(() => {
+    cancelTransfer: async (transferId) => {
+      await sshClient.cancelUpload(transferId)
       set((s) => ({
-        islandBannerText: null,
-        islandState: s.streamActive ? 'split' : 'idle',
+        transfers: s.transfers.map((t) =>
+          t.id === transferId && (t.status === 'uploading' || t.status === 'queued') ? { ...t, status: 'cancelled' } : t,
+        ),
       }))
-    }, durationMs)
-  },
-}))
+    },
+
+    cancelAllTransfers: async () => {
+      const active = get().transfers.filter((t) => t.status === 'uploading' || t.status === 'queued')
+      for (const item of active) await sshClient.cancelUpload(item.id)
+      set((s) => ({
+        transfers: s.transfers.map((t) =>
+          t.status === 'uploading' || t.status === 'queued' ? { ...t, status: 'cancelled' } : t,
+        ),
+      }))
+      if (active.length) log(`Cancelled ${active.length} ${active.length === 1 ? 'upload' : 'uploads'}`)
+    },
+
+    clearFinishedTransfers: () => {
+      set((s) => ({ transfers: s.transfers.filter((t) => t.status === 'uploading' || t.status === 'queued') }))
+    },
+
+    notify: (text, tone = 'neutral', durationMs = 2400) => {
+      if (noticeTimer) clearTimeout(noticeTimer)
+      set({ notice: { text, tone } })
+      log(text, tone)
+      noticeTimer = setTimeout(() => set({ notice: null }), durationMs)
+    },
+
+    setProgressNotice: (text) => {
+      if (noticeTimer) clearTimeout(noticeTimer)
+      set({ notice: { text, tone: 'progress' } })
+    },
+
+    clearNotice: () => {
+      if (noticeTimer) clearTimeout(noticeTimer)
+      set({ notice: null })
+    },
+
+    clearEvents: () => set({ events: [] }),
+  }
+})

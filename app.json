@@ -2,23 +2,36 @@
   "expo": {
     "name": "Lock in",
     "slug": "lockin",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "icon": "./assets/icon.png",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
+    "backgroundColor": "#141415",
     "newArchEnabled": false,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#141415"
+    },
+    "androidNavigationBar": {
+      "backgroundColor": "#0F0F10",
+      "barStyle": "light-content"
+    },
     "android": {
       "package": "com.k1ngbronxo.lockin",
+      "versionCode": 2,
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#141416"
+        "backgroundColor": "#141415"
       },
       "permissions": [
         "android.permission.INTERNET",
-        "android.permission.ACCESS_NETWORK_STATE",
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.ACCESS_NETWORK_STATE"
       ]
+    },
+    "web": {
+      "backgroundColor": "#141415"
     },
     "plugins": [
       "expo-document-picker",
