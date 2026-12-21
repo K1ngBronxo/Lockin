@@ -1,13 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { create } from 'zustand'
-import { DARK_PALETTE, LIGHT_PALETTE, type ThemeMode, type ThemePalette } from '../theme/tokens'
+import { instaboxApi, type InstaboxMachine } from '../services/instaboxApi'
 import { parseSshHostUrl, sshClient } from '../services/sshClient'
+import { DARK_PALETTE, LIGHT_PALETTE, type ThemeMode, type ThemePalette } from '../theme/tokens'
 
 const RECENT_HOSTS_KEY = '@lockin/recent_hosts_v1'
 const THEME_KEY = '@lockin/theme_v1'
+const INSTABOX_TOKEN_KEY = '@lockin/instabox_token_v1'
 
 export type TabKey = 'files' | 'terminal' | 'live' | 'settings'
 export type IslandState = 'idle' | 'compact' | 'split' | 'expanded'
+export type MachineAction = 'resume' | 'start' | 'suspend' | 'stop' | 'restart'
 
 export interface RecentHost {
   id: string
@@ -50,6 +53,14 @@ interface LockinStore {
   connecting: boolean
   connectError: string | null
 
+  // InstaBox Cloud Control (wake/resume/pause/stop/restart)
+  instaboxToken: string
+  instaboxUserEmail: string | null
+  instaboxMachines: InstaboxMachine[]
+  instaboxLoading: boolean
+  instaboxBusyId: string | null
+  instaboxError: string | null
+
   islandState: IslandState
   islandBannerText: string | null
   notchMode: 'a07-notch' | 'below-notch'
@@ -69,6 +80,12 @@ interface LockinStore {
   setStreamActive: (active: boolean) => void
   setStreamPort: (port: number) => void
   setTerminalFontSize: (size: number) => void
+
+  saveInstaboxToken: (token: string) => Promise<boolean>
+  clearInstaboxToken: () => Promise<void>
+  refreshInstaboxMachines: () => Promise<void>
+  controlInstaboxMachine: (machine: InstaboxMachine, action: MachineAction) => Promise<boolean>
+  wakeAndConnectMachine: (machine: InstaboxMachine) => Promise<boolean>
 
   connectHost: (rawUrl: string, port: number, saveToHistory: boolean) => Promise<boolean>
   disconnect: () => Promise<void>
@@ -106,6 +123,13 @@ export const useLockinStore = create<LockinStore>((set, get) => ({
   connecting: false,
   connectError: null,
 
+  instaboxToken: '',
+  instaboxUserEmail: null,
+  instaboxMachines: [],
+  instaboxLoading: false,
+  instaboxBusyId: null,
+  instaboxError: null,
+
   islandState: 'idle',
   islandBannerText: null,
   notchMode: 'a07-notch',
@@ -118,9 +142,10 @@ export const useLockinStore = create<LockinStore>((set, get) => ({
 
   hydrate: async () => {
     try {
-      const [rawTheme, rawHosts] = await Promise.all([
+      const [rawTheme, rawHosts, rawToken] = await Promise.all([
         AsyncStorage.getItem(THEME_KEY),
         AsyncStorage.getItem(RECENT_HOSTS_KEY),
+        AsyncStorage.getItem(INSTABOX_TOKEN_KEY),
       ])
       const theme: ThemeMode = rawTheme === 'dark' ? 'dark' : 'light'
       let recentHosts: RecentHost[] = []
@@ -128,12 +153,17 @@ export const useLockinStore = create<LockinStore>((set, get) => ({
         const parsed = JSON.parse(rawHosts) as RecentHost[]
         if (Array.isArray(parsed)) recentHosts = parsed
       }
+      const instaboxToken = rawToken?.trim() || ''
       set({
         hydrated: true,
         theme,
         palette: theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE,
         recentHosts,
+        instaboxToken,
       })
+      if (instaboxToken) {
+        void get().refreshInstaboxMachines()
+      }
     } catch {
       set({ hydrated: true })
     }
@@ -167,10 +197,146 @@ export const useLockinStore = create<LockinStore>((set, get) => ({
   setStreamPort: (streamPort) => set({ streamPort }),
   setTerminalFontSize: (terminalFontSize) => set({ terminalFontSize }),
 
+  saveInstaboxToken: async (token) => {
+    const clean = token.trim()
+    if (!clean) return false
+    set({ instaboxLoading: true, instaboxError: null })
+    try {
+      const me = await instaboxApi.verifyToken(clean)
+      const machines = await instaboxApi.listMachines(clean)
+      await AsyncStorage.setItem(INSTABOX_TOKEN_KEY, clean)
+      set({
+        instaboxToken: clean,
+        instaboxUserEmail: me.email || me.name || 'Linked',
+        instaboxMachines: machines,
+        instaboxLoading: false,
+        instaboxError: null,
+      })
+      get().flashIslandMessage('InstaBox linked', 2200)
+      return true
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid InstaBox key or OAuth token.'
+      set({ instaboxLoading: false, instaboxError: msg })
+      return false
+    }
+  },
+
+  clearInstaboxToken: async () => {
+    try {
+      await AsyncStorage.removeItem(INSTABOX_TOKEN_KEY)
+    } catch {
+      // ignore
+    }
+    set({
+      instaboxToken: '',
+      instaboxUserEmail: null,
+      instaboxMachines: [],
+      instaboxError: null,
+    })
+  },
+
+  refreshInstaboxMachines: async () => {
+    const token = get().instaboxToken
+    if (!token) return
+    set({ instaboxLoading: true, instaboxError: null })
+    try {
+      const machines = await instaboxApi.listMachines(token)
+      set({ instaboxMachines: machines, instaboxLoading: false })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to fetch InstaBox machines.'
+      set({ instaboxLoading: false, instaboxError: msg })
+    }
+  },
+
+  controlInstaboxMachine: async (machine, action) => {
+    const token = get().instaboxToken
+    if (!token) return false
+    set({ instaboxBusyId: machine.id, instaboxError: null })
+
+    const actionLabels: Record<MachineAction, string> = {
+      resume: `Resuming ${machine.name}...`,
+      start: `Starting ${machine.name}...`,
+      suspend: `Pausing ${machine.name}...`,
+      stop: `Stopping ${machine.name}...`,
+      restart: `Restarting ${machine.name}...`,
+    }
+
+    set({ islandBannerText: actionLabels[action], islandState: 'compact' })
+
+    try {
+      const onPhase = (phase: string) => {
+        set({ islandBannerText: `${machine.name} • ${phase}` })
+      }
+
+      if (action === 'restart') {
+        await instaboxApi.restartMachine(token, machine, onPhase)
+      } else if (action === 'resume') {
+        await instaboxApi.wakeOrResumeMachine(token, machine, onPhase)
+      } else {
+        await instaboxApi.runLifecycleAction(token, machine.id, action, onPhase)
+      }
+
+      await get().refreshInstaboxMachines()
+
+      // If we paused or stopped the currently connected SSH session, disconnect cleanly
+      const activeSession = get().session
+      if (
+        (action === 'suspend' || action === 'stop') &&
+        activeSession &&
+        (activeSession.host === machine.hostname || activeSession.host.includes(machine.name))
+      ) {
+        await get().disconnect()
+      }
+
+      set({ instaboxBusyId: null })
+      get().flashIslandMessage(
+        action === 'suspend'
+          ? `${machine.name} paused`
+          : action === 'stop'
+            ? `${machine.name} stopped`
+            : `${machine.name} online`,
+        2400,
+      )
+      return true
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : `Could not ${action} ${machine.name}.`
+      set({ instaboxBusyId: null, instaboxError: msg, islandBannerText: null, islandState: 'idle' })
+      return false
+    }
+  },
+
+  wakeAndConnectMachine: async (machine) => {
+    const token = get().instaboxToken
+    if (token && machine.state !== 'running') {
+      const ok = await get().controlInstaboxMachine(machine, 'resume')
+      if (!ok) return false
+    }
+    const targetHost = machine.hostname || machine.sshHost || `${machine.name}.instabox.sh`
+    return get().connectHost(`ssh root@${targetHost}`, 22, true)
+  },
+
   connectHost: async (rawUrl, port, saveToHistory) => {
     set({ connecting: true, connectError: null, islandState: 'compact' })
     try {
       const parsed = parseSshHostUrl(rawUrl, port)
+
+      // Auto-resume matching idle/paused/stopped InstaBox machine before dialing SSH
+      const { instaboxToken, instaboxMachines } = get()
+      if (instaboxToken && parsed.host) {
+        const matched = instaboxMachines.find(
+          (m) =>
+            (m.hostname && m.hostname.toLowerCase() === parsed.host.toLowerCase()) ||
+            parsed.host.toLowerCase().startsWith(`${m.name.toLowerCase()}.`),
+        )
+        if (matched && matched.state !== 'running') {
+          set({ islandBannerText: `Waking ${matched.name}...` })
+          await instaboxApi.wakeOrResumeMachine(instaboxToken, matched, (phase) => {
+            set({ islandBannerText: `Waking ${matched.name} • ${phase}` })
+          })
+          void get().refreshInstaboxMachines()
+        }
+      }
+
       const result = await sshClient.connectPasswordless(rawUrl, parsed.port)
 
       if (saveToHistory) {
@@ -195,6 +361,7 @@ export const useLockinStore = create<LockinStore>((set, get) => ({
         session: result,
         connecting: false,
         connectError: null,
+        islandBannerText: null,
         activeTab: 'files',
         islandState: 'idle',
       })
@@ -204,6 +371,7 @@ export const useLockinStore = create<LockinStore>((set, get) => ({
       set({
         connecting: false,
         connectError: msg,
+        islandBannerText: null,
         islandState: 'idle',
       })
       return false

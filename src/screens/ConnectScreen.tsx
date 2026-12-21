@@ -11,6 +11,7 @@ import {
 } from 'react-native'
 import * as Haptics from 'expo-haptics'
 import { ArrowRight, Check, Lock, Terminal, Trash2 } from 'lucide-react-native'
+import { InstaboxControlCard } from '../components/InstaboxControlCard'
 import { LiquidGlassButton } from '../components/LiquidGlassButton'
 import { formatRelativeTime } from '../services/sshClient'
 import { useLockinStore } from '../store/useLockinStore'
@@ -175,6 +176,11 @@ export function ConnectScreen() {
               {connecting ? 'Establishing passwordless SSH session...' : 'Ready to connect'}
             </Text>
           )}
+        </View>
+
+        {/* InstaBox Cloud Control: Wake idle VPS, pause, stop, restart without opening browser */}
+        <View style={{ marginTop: 16 }}>
+          <InstaboxControlCard allowWakeConnect />
         </View>
 
         {/* Recent Connections */}

@@ -18,6 +18,9 @@ export function SettingsScreen() {
   const terminalFontSize = useLockinStore((s) => s.terminalFontSize)
   const setTerminalFontSize = useLockinStore((s) => s.setTerminalFontSize)
   const clearRecentHosts = useLockinStore((s) => s.clearRecentHosts)
+  const instaboxToken = useLockinStore((s) => s.instaboxToken)
+  const instaboxUserEmail = useLockinStore((s) => s.instaboxUserEmail)
+  const clearInstaboxToken = useLockinStore((s) => s.clearInstaboxToken)
 
   const [portDraft, setPortDraft] = useState(String(streamPort))
 
@@ -183,6 +186,21 @@ export function SettingsScreen() {
             {session ? `${session.username}@${session.host}:${session.port}` : 'Disconnected'}
           </Text>
         </View>
+        {instaboxToken ? (
+          <View style={[styles.settingRow, { borderBottomColor: palette.border }]}>
+            <Text style={[styles.settingLabel, { color: palette.inkMuted }]}>
+              InstaBox Cloud ({instaboxUserEmail || 'Linked'})
+            </Text>
+            <Pressable
+              onPress={() => {
+                void clearInstaboxToken()
+                Alert.alert('Unlinked', 'InstaBox API key / OAuth token removed from this device.')
+              }}
+            >
+              <Text style={[styles.settingValue, { color: palette.danger }]}>Unlink</Text>
+            </Pressable>
+          </View>
+        ) : null}
         <Pressable
           onPress={() => {
             void clearRecentHosts()

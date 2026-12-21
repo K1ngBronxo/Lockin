@@ -14,13 +14,24 @@ export interface ParsedSshTarget {
 
 export interface TelemetrySnapshot {
   cpuPercent: number
+  cpuCores: number
+  loadAvg: string
   ramUsedGb: number
   ramTotalGb: number
   ramPercent: number
   diskUsedPercent: number
   diskSummary: string
+  rxBytes: number
+  txBytes: number
+  timestampMs: number
   netLabel: string
   uptime: string
+}
+
+export interface SpeedTestResult {
+  downloadMbps: number
+  pingMs: number
+  testedAt: number
 }
 
 export interface RunningAppProcess {
@@ -213,11 +224,15 @@ export const sshClient = {
   async fetchTelemetry(sessionId: string): Promise<TelemetrySnapshot> {
     const cmd = [
       `CPU=$(top -bn1 2>/dev/null | awk '/Cpu\\(s\\)/{print 100 - $8; exit}')`,
+      `CORES=$(nproc 2>/dev/null || echo 1)`,
+      `LOAD=$(awk '{print $1" "$2" "$3}' /proc/loadavg 2>/dev/null)`,
       `MEM=$(free -m 2>/dev/null | awk '/Mem:/{print $3" "$2}')`,
       `DISK=$(df -h / 2>/dev/null | awk 'NR==2{print $5" "$3"/"$2}')`,
       `UP=$(uptime -p 2>/dev/null | sed 's/^up //')`,
-      `NET=$(awk 'NR>2 && $1 !~ /^lo:/ {rx+=$2; tx+=$10} END {printf "%.1f", (rx+tx)/1048576}' /proc/net/dev 2>/dev/null)`,
+      `NET=$(awk 'NR>2 && $1 !~ /^lo:/ {rx+=$2; tx+=$10} END {printf "%.0f %.0f", rx, tx}' /proc/net/dev 2>/dev/null)`,
       `echo "CPU=$CPU"`,
+      `echo "CORES=$CORES"`,
+      `echo "LOAD=$LOAD"`,
       `echo "MEM=$MEM"`,
       `echo "DISK=$DISK"`,
       `echo "UP=$UP"`,
@@ -237,6 +252,8 @@ export const sshClient = {
     )
 
     const cpuPercent = Math.max(0, Math.min(100, Math.round(Number(lines.CPU) || 0)))
+    const cpuCores = Math.max(1, Number(lines.CORES) || 1)
+    const loadAvg = (lines.LOAD || '0.00 0.00 0.00').trim()
     const [usedMbStr, totalMbStr] = (lines.MEM || '0 1024').split(/\s+/)
     const usedMb = Number(usedMbStr) || 0
     const totalMb = Math.max(1, Number(totalMbStr) || 1024)
@@ -247,15 +264,39 @@ export const sshClient = {
     const [diskPctRaw, diskSummaryRaw] = (lines.DISK || '0% 0/0').split(/\s+/)
     const diskUsedPercent = parseInt(diskPctRaw || '0', 10) || 0
 
+    const [rxStr, txStr] = (lines.NET || '0 0').split(/\s+/)
+    const rxBytes = Number(rxStr) || 0
+    const txBytes = Number(txStr) || 0
+
     return {
       cpuPercent,
+      cpuCores,
+      loadAvg,
       ramUsedGb,
       ramTotalGb,
       ramPercent,
       diskUsedPercent,
       diskSummary: diskSummaryRaw || '0 / 0',
-      netLabel: `${lines.NET || '0.0'} MB total`,
+      rxBytes,
+      txBytes,
+      timestampMs: Date.now(),
+      netLabel: `${formatBytes(rxBytes + txBytes)} total`,
       uptime: lines.UP || 'active',
+    }
+  },
+
+  async runSpeedTest(sessionId: string): Promise<SpeedTestResult> {
+    const cmd =
+      `curl -o /dev/null -sS --max-time 12 -w "%{speed_download} %{time_connect}" "https://speed.cloudflare.com/__down?bytes=5000000" 2>/dev/null ` +
+      `|| curl -o /dev/null -sS --max-time 12 -w "%{speed_download} %{time_connect}" "https://github.com/favicon.ico" 2>/dev/null`
+    const res = await requireNative().execCommand(sessionId, cmd)
+    const [speedBytesStr, connectSecStr] = res.stdout.trim().split(/\s+/)
+    const bytesPerSec = Number(speedBytesStr) || 0
+    const connectSec = Number(connectSecStr) || 0
+    return {
+      downloadMbps: Number(((bytesPerSec * 8) / 1_000_000).toFixed(1)),
+      pingMs: Math.max(1, Math.round(connectSec * 1000)),
+      testedAt: Date.now(),
     }
   },
 

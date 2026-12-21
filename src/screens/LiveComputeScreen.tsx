@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Pressable,
@@ -12,7 +13,11 @@ import {
 import { Canvas, Path, Skia } from '@shopify/react-native-skia'
 import * as Haptics from 'expo-haptics'
 import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
   Cpu,
+  Gauge,
   HardDrive,
   Maximize2,
   MemoryStick,
@@ -24,27 +29,30 @@ import {
   X,
 } from 'lucide-react-native'
 import { WebView } from 'react-native-webview'
+import { InstaboxControlCard } from '../components/InstaboxControlCard'
 import {
   sshClient,
   type RunningAppProcess,
+  type SpeedTestResult,
   type TelemetrySnapshot,
 } from '../services/sshClient'
 import { useLockinStore } from '../store/useLockinStore'
 
-function CpuSparkline({ points, color }: { points: number[]; color: string }) {
+function MiniSparkline({ points, color, maxVal = 100 }: { points: number[]; color: string; maxVal?: number }) {
   const path = useMemo(() => {
     const p = Skia.Path.Make()
     const w = 104
     const h = 24
-    const data = points.length >= 2 ? points : [10, 12, 11, 14]
+    const data = points.length >= 2 ? points : [4, 6, 5, 8]
+    const peak = Math.max(maxVal, ...data, 1)
     data.forEach((val, idx) => {
       const x = (idx / Math.max(1, data.length - 1)) * w
-      const y = h - (Math.max(0, Math.min(100, val)) / 100) * (h - 4) - 2
+      const y = h - (Math.max(0, val) / peak) * (h - 4) - 2
       if (idx === 0) p.moveTo(x, y)
       else p.lineTo(x, y)
     })
     return p
-  }, [points])
+  }, [points, maxVal])
 
   return (
     <Canvas style={{ width: 104, height: 24 }}>
@@ -62,9 +70,17 @@ export function LiveComputeScreen() {
   const flashIslandMessage = useLockinStore((s) => s.flashIslandMessage)
 
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null)
-  const [cpuHistory, setCpuHistory] = useState<number[]>([12, 15, 13, 18, 14, 16, 14])
+  const [cpuHistory, setCpuHistory] = useState<number[]>([10, 14, 12, 16, 13, 15, 14])
+  const [netDownMbps, setNetDownMbps] = useState(0)
+  const [netUpMbps, setNetUpMbps] = useState(0)
+  const [netHistory, setNetHistory] = useState<number[]>([0.2, 0.5, 0.4, 0.8, 0.6, 1.1])
+  const [speedTest, setSpeedTest] = useState<SpeedTestResult | null>(null)
+  const [testingSpeed, setTestingSpeed] = useState(false)
+
   const [apps, setApps] = useState<RunningAppProcess[]>([])
   const [refreshing, setRefreshing] = useState(false)
+
+  const prevNetRef = useRef<{ rx: number; tx: number; ts: number } | null>(null)
 
   // Live Compute / Screen Stream over SSH local port forwarding
   const [streamLocalPort, setStreamLocalPort] = useState<number | null>(null)
@@ -79,28 +95,70 @@ export function LiveComputeScreen() {
     localPort: number
   }>(null)
 
-  const refreshAll = useCallback(async () => {
+  const refreshTelemetry = useCallback(async () => {
     if (!session) return
     try {
-      const [tel, procs] = await Promise.all([
-        sshClient.fetchTelemetry(session.sessionId),
-        sshClient.fetchRunningApps(session.sessionId),
-      ])
+      const tel = await sshClient.fetchTelemetry(session.sessionId)
       setTelemetry(tel)
       setCpuHistory((prev) => [...prev.slice(-17), tel.cpuPercent])
+
+      const prev = prevNetRef.current
+      if (prev && tel.timestampMs > prev.ts) {
+        const dtSec = (tel.timestampMs - prev.ts) / 1000
+        const rxDelta = Math.max(0, tel.rxBytes - prev.rx)
+        const txDelta = Math.max(0, tel.txBytes - prev.tx)
+        const downMbps = Number(((rxDelta * 8) / dtSec / 1_000_000).toFixed(2))
+        const upMbps = Number(((txDelta * 8) / dtSec / 1_000_000).toFixed(2))
+        setNetDownMbps(downMbps)
+        setNetUpMbps(upMbps)
+        setNetHistory((h) => [...h.slice(-17), downMbps + upMbps])
+      }
+      prevNetRef.current = { rx: tel.rxBytes, tx: tel.txBytes, ts: tel.timestampMs }
+    } catch {
+      // ignore transient SSH telemetry error
+    }
+  }, [session])
+
+  const refreshApps = useCallback(async () => {
+    if (!session) return
+    try {
+      const procs = await sshClient.fetchRunningApps(session.sessionId)
       setApps(procs)
     } catch {
-      // ignore transient SSH telemetry read error
+      // ignore
     }
   }, [session])
 
   useEffect(() => {
-    void refreshAll()
-    const timer = setInterval(() => {
-      void refreshAll()
-    }, 5000)
-    return () => clearInterval(timer)
-  }, [refreshAll])
+    void refreshTelemetry()
+    void refreshApps()
+    const telTimer = setInterval(() => {
+      void refreshTelemetry()
+    }, 2500)
+    const appTimer = setInterval(() => {
+      void refreshApps()
+    }, 7000)
+    return () => {
+      clearInterval(telTimer)
+      clearInterval(appTimer)
+    }
+  }, [refreshTelemetry, refreshApps])
+
+  const handleSpeedTest = async () => {
+    if (!session || testingSpeed) return
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+    setTestingSpeed(true)
+    flashIslandMessage('Testing VPS speed...', 4000)
+    try {
+      const res = await sshClient.runSpeedTest(session.sessionId)
+      setSpeedTest(res)
+      flashIslandMessage(`VPS: ${res.downloadMbps} Mbps • ${res.pingMs}ms`, 2800)
+    } catch (err) {
+      Alert.alert('Speed test failed', err instanceof Error ? err.message : 'Unable to test speed.')
+    } finally {
+      setTestingSpeed(false)
+    }
+  }
 
   const handleToggleStream = async () => {
     if (!session) return
@@ -163,7 +221,7 @@ export function LiveComputeScreen() {
             try {
               await sshClient.killProcess(session.sessionId, proc.pid)
               flashIslandMessage(`Stopped PID ${proc.pid}`)
-              await refreshAll()
+              await refreshApps()
             } catch (err) {
               Alert.alert('Kill failed', err instanceof Error ? err.message : 'Could not stop process.')
             }
@@ -185,36 +243,100 @@ export function LiveComputeScreen() {
           refreshing={refreshing}
           onRefresh={() => {
             setRefreshing(true)
-            void refreshAll().finally(() => setRefreshing(false))
+            void Promise.all([refreshTelemetry(), refreshApps()]).finally(() => setRefreshing(false))
           }}
           tintColor={palette.ink}
         />
       }
     >
-      {/* Screen Header (matches 03-live-and-apps.jpg) */}
+      {/* Screen Header */}
       <Text style={[styles.pageTitle, { color: palette.ink }]}>Live &amp; Apps</Text>
       <Text style={[styles.pageSubtitle, { color: palette.inkMuted }]}>
-        {session?.host ?? 'instabox.sh'} • active session
+        {session?.host ?? 'instabox.sh'} • {session?.latencyMs ?? 0}ms SSH latency
       </Text>
 
-      {/* Live Compute Telemetry Card */}
-      <Text style={[styles.sectionTitle, { color: palette.ink }]}>Live Compute Telemetry</Text>
+      {/* InstaBox Server Lifecycle Controls (Pause, Resume, Restart, Stop) */}
+      <View style={{ marginTop: 14 }}>
+        <InstaboxControlCard activeHost={session?.host} />
+      </View>
+
+      {/* Real-Time Compute & Internet Speed Analytics */}
+      <View style={styles.sectionHeaderRow}>
+        <Text style={[styles.sectionTitle, { color: palette.ink, marginTop: 0, marginBottom: 0 }]}>
+          Real-Time Analytics
+        </Text>
+        <Pressable
+          disabled={testingSpeed}
+          onPress={() => void handleSpeedTest()}
+          style={[
+            styles.speedBtn,
+            { backgroundColor: palette.card, borderColor: palette.borderStrong },
+          ]}
+        >
+          {testingSpeed ? (
+            <ActivityIndicator size="small" color={palette.ink} />
+          ) : (
+            <Gauge size={13} color={palette.ink} />
+          )}
+          <Text style={[styles.speedBtnText, { color: palette.ink }]}>
+            {testingSpeed ? 'Testing...' : 'Speed Test'}
+          </Text>
+        </Pressable>
+      </View>
+
       <View
         style={[
           styles.card,
           { backgroundColor: palette.card, borderColor: palette.border },
         ]}
       >
+        {/* Live Internet Speed RX / TX + Sparkline */}
         <View style={[styles.metricRow, { borderBottomColor: palette.border }]}>
-          <View style={styles.metricLeft}>
-            <Cpu size={15} color={palette.inkSecondary} />
-            <Text style={[styles.metricText, { color: palette.ink }]}>
-              CPU: {telemetry?.cpuPercent ?? 0}%
-            </Text>
+          <View style={{ flex: 1 }}>
+            <View style={styles.metricLeft}>
+              <Wifi size={15} color={palette.inkSecondary} />
+              <Text style={[styles.metricText, { color: palette.ink }]}>Internet Speed</Text>
+            </View>
+            <View style={styles.speedMetricsRow}>
+              <View style={styles.speedPill}>
+                <ArrowDown size={12} color={palette.ink} />
+                <Text style={[styles.speedValue, { color: palette.ink }]}>
+                  {netDownMbps.toFixed(2)} Mbps
+                </Text>
+              </View>
+              <View style={styles.speedPill}>
+                <ArrowUp size={12} color={palette.inkSecondary} />
+                <Text style={[styles.speedValue, { color: palette.inkSecondary }]}>
+                  {netUpMbps.toFixed(2)} Mbps
+                </Text>
+              </View>
+            </View>
+            {speedTest ? (
+              <Text style={[styles.subMetric, { color: palette.inkMuted }]}>
+                Peak test: {speedTest.downloadMbps} Mbps • {speedTest.pingMs}ms ping
+              </Text>
+            ) : null}
           </View>
-          <CpuSparkline points={cpuHistory} color={palette.ink} />
+          <MiniSparkline points={netHistory} color={palette.ink} maxVal={5} />
         </View>
 
+        {/* CPU + Load Average + Sparkline */}
+        <View style={[styles.metricRow, { borderBottomColor: palette.border }]}>
+          <View style={{ flex: 1 }}>
+            <View style={styles.metricLeft}>
+              <Cpu size={15} color={palette.inkSecondary} />
+              <Text style={[styles.metricText, { color: palette.ink }]}>
+                CPU: {telemetry?.cpuPercent ?? 0}% ({telemetry?.cpuCores ?? 1} vCPU)
+              </Text>
+            </View>
+            <Text style={[styles.subMetric, { color: palette.inkMuted }]}>
+              Load avg: {telemetry?.loadAvg ?? '0.00 0.00 0.00'}
+            </Text>
+          </View>
+          <MiniSparkline points={cpuHistory} color={palette.ink} maxVal={100} />
+        </View>
+
+        {/* RAM */}
         <View style={[styles.metricRow, { borderBottomColor: palette.border }]}>
           <View style={styles.metricLeft}>
             <MemoryStick size={15} color={palette.inkSecondary} />
@@ -232,6 +354,7 @@ export function LiveComputeScreen() {
           </View>
         </View>
 
+        {/* Disk */}
         <View style={[styles.metricRow, { borderBottomColor: palette.border }]}>
           <View style={styles.metricLeft}>
             <HardDrive size={15} color={palette.inkSecondary} />
@@ -239,13 +362,22 @@ export function LiveComputeScreen() {
               Disk: {telemetry ? `${telemetry.diskSummary} (${telemetry.diskUsedPercent}%)` : 'Loading...'}
             </Text>
           </View>
+          <View style={[styles.barTrack, { backgroundColor: palette.surfaceSubtle }]}>
+            <View
+              style={[
+                styles.barFill,
+                { width: `${telemetry?.diskUsedPercent ?? 0}%`, backgroundColor: palette.ink },
+              ]}
+            />
+          </View>
         </View>
 
+        {/* Uptime & Total Traffic */}
         <View style={styles.metricRowNoBorder}>
           <View style={styles.metricLeft}>
-            <Wifi size={15} color={palette.inkSecondary} />
+            <Activity size={15} color={palette.inkSecondary} />
             <Text style={[styles.metricText, { color: palette.ink }]}>
-              Net: {telemetry?.netLabel ?? '0.0 MB'} • Uptime: {telemetry?.uptime ?? 'active'}
+              Uptime: {telemetry?.uptime ?? 'active'} • {telemetry?.netLabel ?? '0 B total'}
             </Text>
           </View>
         </View>
@@ -302,7 +434,6 @@ export function LiveComputeScreen() {
             </View>
           )}
 
-          {/* Floating Frosted Glass Controls (matches 03-live-and-apps.jpg) */}
           <View style={styles.streamControls}>
             <Pressable
               disabled={!streamActive}
@@ -452,6 +583,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 2,
   },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 18,
+    marginBottom: 8,
+  },
   sectionTitle: {
     fontSize: 15.5,
     fontWeight: '700',
@@ -462,6 +600,19 @@ const styles = StyleSheet.create({
   sectionSub: {
     fontSize: 12.5,
     marginTop: -4,
+  },
+  speedBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  speedBtnText: {
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   card: {
     borderRadius: 16,
@@ -487,14 +638,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
-    flex: 1,
   },
   metricText: {
     fontSize: 13.5,
     fontWeight: '500',
   },
+  subMetric: {
+    fontSize: 11.5,
+    marginTop: 3,
+    marginLeft: 24,
+  },
+  speedMetricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 4,
+    marginLeft: 24,
+  },
+  speedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  speedValue: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
   barTrack: {
-    width: 90,
+    width: 84,
     height: 5,
     borderRadius: 3,
     overflow: 'hidden',
