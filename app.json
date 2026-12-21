@@ -1,0 +1,26 @@
+{
+  "expo": {
+    "name": "Lock in",
+    "slug": "lockin",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": false,
+    "android": {
+      "package": "com.k1ngbronxo.lockin",
+      "adaptiveIcon": {
+        "backgroundColor": "#141416"
+      },
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "plugins": [
+      "expo-document-picker",
+      "expo-font"
+    ]
+  }
+}
