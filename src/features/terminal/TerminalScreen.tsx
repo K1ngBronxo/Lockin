@@ -223,24 +223,26 @@ export function TerminalScreen({ active }: { active: boolean }) {
           {tabs.map((t) => {
             const on = activeTab?.id === t.id
             return (
-              <Pressable
-                key={t.id}
-                accessibilityRole="tab"
-                accessibilityLabel={`Shell ${t.index}`}
-                accessibilityState={{ selected: on }}
-                onPress={() => setActiveId(t.id)}
-                style={[styles.tab, { backgroundColor: on ? p.raised : 'transparent', borderColor: on ? p.hairlineStrong : 'transparent' }]}
-              >
+              <View key={t.id} style={[styles.tab, { backgroundColor: on ? p.raised : 'transparent', borderColor: on ? p.hairlineStrong : 'transparent' }]}>
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityLabel={`Shell ${t.index}`}
+                  accessibilityState={{ selected: on }}
+                  hitSlop={8}
+                  onPress={() => setActiveId(t.id)}
+                  style={styles.tabLabel}
+                >
                 <View style={[styles.tabDot, { backgroundColor: t.status === 'open' ? p.positive : t.status === 'opening' ? p.accent : p.textMuted }]} />
                 <T variant="caption" mono weight={on ? 'medium' : 'regular'} tone={on ? 'primary' : 'secondary'}>
                   sh {t.index}
                 </T>
+                </Pressable>
                 {tabs.length > 1 ? (
                   <Pressable accessibilityRole="button" accessibilityLabel={`Close shell ${t.index}`} hitSlop={10} onPress={() => void closeTab(t.id)}>
                     <X size={14} color={p.textMuted} strokeWidth={1.75} />
                   </Pressable>
                 ) : null}
-              </Pressable>
+              </View>
             )
           })}
           <IconButton icon={Plus} label="New shell" size={36} onPress={() => void openTab()} />
@@ -360,6 +362,7 @@ export function TerminalScreen({ active }: { active: boolean }) {
 }
 
 const styles = StyleSheet.create({
+  tabLabel: { flexDirection: 'row', alignItems: 'center', gap: space.sm, height: '100%' },
   header: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingBottom: space.md },
   tabStrip: { alignItems: 'center', gap: space.xs, paddingRight: space.sm },
   tab: { flexDirection: 'row', alignItems: 'center', gap: space.sm, height: 36, paddingHorizontal: space.md, borderRadius: radius.control, borderWidth: 1 },

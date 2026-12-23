@@ -1,16 +1,6 @@
+# Continues from main.yaml, still connected.
 appId: app.lockin.ssh
 ---
-- launchApp:
-    clearState: true
-- extendedWaitUntil: { visible: "Your servers, from your pocket", timeout: 60000 }
-- tapOn: "ssh root@instabox.sh"
-- inputText: "ssh -p 2222 root@127.0.0.1"
-- pressKey: Enter
-- runFlow:
-    when: { visible: { text: "Connect", enabled: true } }
-    commands:
-      - tapOn: { text: "Connect", enabled: true, optional: true }
-- extendedWaitUntil: { visible: "Actions for notes.md", timeout: 30000 }
 - tapOn: "Settings"
 - waitForAnimationToEnd
 - takeScreenshot: 08-settings

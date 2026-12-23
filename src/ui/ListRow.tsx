@@ -36,7 +36,7 @@ export function ListRow({
 }: ListRowProps) {
   const p = useTheme()
   const titleColor = tone === 'danger' ? p.negative : p.text
-  return (
+  const row = (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
       accessibilityLabel={subtitle ? `${title}, ${subtitle}` : title}
@@ -52,7 +52,7 @@ export function ListRow({
           borderBottomColor: p.hairline,
           borderBottomWidth: divider ? StyleSheet.hairlineWidth : 0,
         },
-        style,
+        trailing ? { flex: 1, borderBottomWidth: 0 } : style,
       ]}
     >
       {leading ?? (Icon ? (
@@ -70,12 +70,20 @@ export function ListRow({
           </T>
         ) : null}
       </View>
-      {trailing}
     </Pressable>
+  )
+  if (!trailing) return row
+  // Beside the button, not inside it: VoiceOver cannot reach nested buttons.
+  return (
+    <View style={[styles.withTrailing, { borderBottomColor: p.hairline, borderBottomWidth: divider ? StyleSheet.hairlineWidth : 0 }, style]}>
+      {row}
+      {trailing}
+    </View>
   )
 }
 
 const styles = StyleSheet.create({
+  withTrailing: { flexDirection: 'row', alignItems: 'center', paddingRight: space.md },
   row: {
     minHeight: 56,
     flexDirection: 'row',

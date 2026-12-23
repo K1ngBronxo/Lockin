@@ -14,6 +14,11 @@ appId: app.lockin.ssh
       - tapOn: { text: "Connect", enabled: true, optional: true }
 - extendedWaitUntil: { visible: "Actions for notes.md", timeout: 30000 }
 - takeScreenshot: 02-files
+- tapOn: "Grid"
+- waitForAnimationToEnd
+- takeScreenshot: 02b-grid
+- tapOn: "List"
+- waitForAnimationToEnd
 # One sheet closes while the next one opens
 - tapOn: "Actions for notes.md"
 - waitForAnimationToEnd

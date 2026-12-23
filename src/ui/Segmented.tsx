@@ -44,6 +44,8 @@ export function Segmented<V extends string>({
             style={[
               styles.seg,
               { height: compact ? 28 : 32 },
+              // Icon-only controls have a set width, there is nothing to stretch to.
+              compact && Icon && styles.iconSeg,
               glass && { borderRadius: 18 },
               active && !glass && { backgroundColor: p.card, borderColor: p.hairlineStrong, borderWidth: 1 },
             ]}
@@ -68,6 +70,7 @@ export function Segmented<V extends string>({
 
 const styles = StyleSheet.create({
   track: { flexDirection: 'row', padding: 3, borderRadius: radius.control, borderWidth: 1, gap: 2 },
+  iconSeg: { flex: 0, flexBasis: 'auto', width: 42, paddingHorizontal: 0 },
   seg: {
     flex: 1,
     flexDirection: 'row',
