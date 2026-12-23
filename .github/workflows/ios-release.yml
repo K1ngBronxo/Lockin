@@ -81,13 +81,17 @@ jobs:
 
   iphone-11:
     needs: simulator-app
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        ios: ['18', '26']
+        include:
+          # Before Liquid Glass
+          - { ios: '18', runner: macos-15, xcode: Xcode_26.3 }
+          - { ios: '27', runner: xcode-27, xcode: Xcode_27.2 }
     env:
+      DEVELOPER_DIR: /Applications/${{ matrix.xcode }}.app/Contents/Developer
       MAESTRO_CLI_NO_ANALYTICS: 1
       MAESTRO_DRIVER_STARTUP_TIMEOUT: 180000
     steps:
@@ -103,7 +107,7 @@ jobs:
           (curl -fsSL https://github.com/mobile-dev-inc/maestro/releases/latest/download/maestro.zip -o m.zip && unzip -q m.zip) &
           RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "
           import json,sys
-          r=[x for x in json.load(sys.stdin)['runtimes'] if x['isAvailable'] and x['platform']=='iOS' and x['version'].split('.')[0]=='${{ matrix.ios }}']
+          r=[x for x in json.load(sys.stdin)['runtimes'] if x['isAvailable'] and x['platform']=='iOS' and x['version'].split('.')[0]=='${{ matrix.ios }}' and any(d['identifier'].endswith('.iPhone-11') for d in x['supportedDeviceTypes'])]
           r.sort(key=lambda x: [int(n) for n in x['version'].split('.')]); print(r[-1]['identifier'])")
           echo "$RUNTIME"
           ID=$(xcrun simctl create "Test iPhone 11" com.apple.CoreSimulator.SimDeviceType.iPhone-11 "$RUNTIME")
