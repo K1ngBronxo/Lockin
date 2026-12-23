@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
+import { Alert, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
 import { FlashList } from '@shopify/flash-list'
 import * as DocumentPicker from 'expo-document-picker'
 import * as Clipboard from 'expo-clipboard'
@@ -38,6 +38,7 @@ import { useTheme } from '../../theme/useTheme'
 import { useLayout } from '../../hooks/useLayout'
 import { useBackHandler } from '../../hooks/useBackHandler'
 import { haptic } from '../../hooks/useHaptics'
+import { useBottomSpace } from '../../hooks/useBottomSpace'
 import { radius, space } from '../../theme/tokens'
 import { hostKey, useLockinStore, type FileSort } from '../../store/useLockinStore'
 import { formatBytes, formatRelativeTime, sshClient } from '../../services/sshClient'
@@ -52,6 +53,7 @@ import {
   Section,
   Segmented,
   Sheet,
+  sheetsClosed,
   T,
   ToggleRow,
 } from '../../ui'
@@ -85,8 +87,10 @@ export function FilesScreen({ active }: { active: boolean }) {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
+  const bottomSpace = useBottomSpace()
   const historyRef = useRef<string[]>([])
   const requestRef = useRef(0)
+  const loadedRef = useRef(false)
 
   const [viewSheet, setViewSheet] = useState(false)
   const [newSheet, setNewSheet] = useState<null | 'menu' | 'folder' | 'file'>(null)
@@ -137,9 +141,12 @@ export function FilesScreen({ active }: { active: boolean }) {
   // updates replace the session object and must not reset the folder.
   useEffect(() => {
     if (!sessionId) return
-    historyRef.current = []
-    setEntries([])
-    setCurrentPath(homeDir)
+    // After a reconnect, stay in the folder that was open.
+    if (loadedRef.current) {
+      void load(currentPath)
+      return
+    }
+    loadedRef.current = true
     void load(homeDir)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId])
@@ -192,7 +199,7 @@ export function FilesScreen({ active }: { active: boolean }) {
 
   const pickFiles = async () => {
     try {
-      const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: false, type: '*/*' })
+      const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: Platform.OS === 'ios', type: '*/*' })
       if (result.canceled) return
       setPicked((prev) => [...prev, ...result.assets.map((a) => ({ name: a.name, uri: a.uri, size: a.size ?? 0, selected: true }))])
     } catch (err) {
@@ -266,9 +273,10 @@ export function FilesScreen({ active }: { active: boolean }) {
       const saved = await sshClient.downloadFile(sessionId, entry.path)
       if (share && (await Sharing.isAvailableAsync())) {
         useLockinStore.getState().clearNotice()
+        await sheetsClosed()
         await Sharing.shareAsync(saved.startsWith('file://') ? saved : `file://${saved}`, { dialogTitle: entry.name })
       } else {
-        notify(`Saved ${entry.name} to Lock in downloads`, 'positive', 3200)
+        notify(Platform.OS === 'ios' ? `Saved ${entry.name}. Find it in Files, under Lock in` : `Saved ${entry.name} to Lock in downloads`, 'positive', 3200)
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Download failed', 'negative', 3600)
@@ -458,7 +466,9 @@ export function FilesScreen({ active }: { active: boolean }) {
         keyExtractor={(item) => item.path}
         ListHeaderComponent={header}
         renderItem={renderRow}
-        contentContainerStyle={{ paddingHorizontal: Math.max(gutter - (isGrid ? space.xs : space.sm), 0) + Math.max(0, (width - 1200) / 2), paddingBottom: space.x3 }}
+        contentContainerStyle={{ paddingHorizontal: Math.max(gutter - (isGrid ? space.xs : space.sm), 0) + Math.max(0, (width - 1200) / 2), paddingBottom: space.x3 + bottomSpace }}
+        scrollIndicatorInsets={{ bottom: bottomSpace }}
+        keyboardDismissMode="on-drag"
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load(currentPath)} tintColor={p.accent} colors={[p.accent]} progressBackgroundColor={p.card} />}
         ListEmptyComponent={
           loading ? null : loadError ? (

@@ -1,0 +1,165 @@
+name: iOS unsigned IPA
+
+# Builds an unsigned IPA and runs the app on iPhone 11 simulators.
+# A push publishes a release only when the commit message contains [release].
+on:
+  push:
+    branches: ['claude/adoring-faraday-m2235w']
+    paths-ignore: ['README.md']
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+  LANG: en_US.UTF-8
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --legacy-peer-deps
+      - run: npm run typecheck
+      - run: npx expo prebuild --platform ios --no-install
+      - run: pod install --project-directory=ios
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/Lockin.xcworkspace -scheme Lockin -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= COMPILER_INDEX_STORE_ENABLE=NO \
+            > xcodebuild.log 2>&1 || { grep -E "error:|fatal" xcodebuild.log | sort -u | head -40; tail -30 xcodebuild.log; exit 1; }
+      - name: Package and check
+        run: |
+          VERSION=$(node -p "require('./app.json').expo.version")
+          mkdir -p dist/Payload
+          cp -R build/Build/Products/Release-iphoneos/Lockin.app dist/Payload/
+          cd dist
+          APP=Payload/Lockin.app
+          test -s $APP/main.jsbundle
+          lipo -archs $APP/Lockin | grep arm64
+          for k in CFBundleIdentifier CFBundleShortVersionString MinimumOSVersion DTSDKName NSFaceIDUsageDescription; do
+            echo "$k: $(/usr/libexec/PlistBuddy -c "Print $k" $APP/Info.plist)"
+          done
+          # Sideloading tools need every binary for the device, none for the simulator.
+          find $APP -name '*.framework' -maxdepth 3 -print
+          test ! -e $APP/embedded.mobileprovision
+          zip -qry "LockIn-v${VERSION}-unsigned.ipa" Payload
+          unzip -tq "LockIn-v${VERSION}-unsigned.ipa"
+          shasum -a 256 *.ipa; ls -la *.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: lockin-ipa, path: dist/*.ipa, retention-days: 30 }
+
+  simulator-app:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --legacy-peer-deps
+      - run: npx expo prebuild --platform ios --no-install
+      - run: pod install --project-directory=ios
+      - name: Build
+        run: |
+          xcodebuild -workspace ios/Lockin.xcworkspace -scheme Lockin -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            > xcodebuild.log 2>&1 || { grep -E "error:|fatal" xcodebuild.log | sort -u | head -40; tail -30 xcodebuild.log; exit 1; }
+          tar -czf app.tgz -C build/Build/Products/Release-iphonesimulator Lockin.app
+      - uses: actions/upload-artifact@v4
+        with: { name: simulator-app, path: app.tgz, retention-days: 3 }
+
+  iphone-11:
+    needs: simulator-app
+    runs-on: macos-15
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        ios: ['18', '26']
+    env:
+      MAESTRO_CLI_NO_ANALYTICS: 1
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: 180000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/download-artifact@v4
+        with: { name: simulator-app }
+      - name: Set up
+        run: |
+          tar -xzf app.tgz
+          python3 -m venv venv && venv/bin/pip -q install asyncssh &
+          (curl -fsSL https://github.com/mobile-dev-inc/maestro/releases/latest/download/maestro.zip -o m.zip && unzip -q m.zip) &
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "
+          import json,sys
+          r=[x for x in json.load(sys.stdin)['runtimes'] if x['isAvailable'] and x['platform']=='iOS' and x['version'].split('.')[0]=='${{ matrix.ios }}']
+          r.sort(key=lambda x: [int(n) for n in x['version'].split('.')]); print(r[-1]['identifier'])")
+          echo "$RUNTIME"
+          ID=$(xcrun simctl create "Test iPhone 11" com.apple.CoreSimulator.SimDeviceType.iPhone-11 "$RUNTIME")
+          echo "ID=$ID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b | tail -1
+          xcrun simctl ui "$ID" appearance dark
+          xcrun simctl install "$ID" Lockin.app
+          wait
+          mkdir -p root/apps root/backups shots
+          printf '# Notes\n\nRestart nginx after a deploy.\n' > root/notes.md
+          printf '#!/bin/sh\necho deploy\n' > root/deploy.sh
+      - name: Drive the app
+        run: |
+          serve() { venv/bin/python modules/lockin-ssh/test/server.py 2222 root >> server.log 2>&1 & SERVER=$!; sleep 2; }
+          serve
+          # Enrol Face ID, then keep showing a matching face
+          xcrun simctl spawn $ID notifyutil -s com.apple.BiometricKit.enrollmentChanged 1
+          xcrun simctl spawn $ID notifyutil -p com.apple.BiometricKit.enrollmentChanged
+          (while sleep 2; do xcrun simctl spawn $ID notifyutil -p com.apple.BiometricKit_Sim.pearl.match; done) & FACE=$!
+          FAILED=0
+          run() { (cd shots && ../maestro/bin/maestro --device $ID test --debug-output ../debug ../.maestro/$1.yaml) || { FAILED=1; xcrun simctl io $ID screenshot shots/fail-$1.png; }; }
+          run main
+          run settings
+          kill $SERVER; sleep 1; serve
+          run resume
+          kill $SERVER $FACE
+          cat server.log | tail -20
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i lockin && { FAILED=1; head -c 3000 ~/Library/Logs/DiagnosticReports/Lockin*; }
+          exit $FAILED
+      - name: Screenshots
+        if: always()
+        run: |
+          cd shots; find . -name '*.png' | sort
+          for f in $(find . -name '*.png' | sort); do
+            sips -Z 720 -s format jpeg -s formatOptions 55 "$f" --out x.jpg >/dev/null
+            echo "SHOT ios${{ matrix.ios }}-$(basename $f .png) $(base64 -i x.jpg | tr -d '\n')"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'screens-ios${{ matrix.ios }}', path: shots, retention-days: 14 }
+
+  release:
+    needs: [ipa, iphone-11]
+    if: contains(github.event.head_commit.message, '[release]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: lockin-ipa, path: dist }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./app.json').expo.version")
+          (cd dist && sha256sum *.ipa > SHA256.txt)
+          gh release create "v${VERSION}" dist/*.ipa dist/SHA256.txt --target "$GITHUB_SHA" \
+            --title "Lock in ${VERSION} for iPhone" --notes-file .github/release-notes-ios.md

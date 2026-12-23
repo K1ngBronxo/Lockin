@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from 'react'
-import { Alert, StyleSheet, View } from 'react-native'
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import Constants from 'expo-constants'
-import { AArrowDown, AArrowUp, LogOut, Monitor, Moon, Sun } from 'lucide-react-native'
+import { AArrowDown, AArrowUp, Check, LogOut, Monitor, Moon, Sun } from 'lucide-react-native'
 import { useTheme } from '../../theme/useTheme'
 import { useLayout } from '../../hooks/useLayout'
-import { font, radius, space } from '../../theme/tokens'
+import { ACCENTS, TERMINAL_THEMES, font, radius, space, type AccentKey, type TerminalThemeKey } from '../../theme/tokens'
+import { haptic } from '../../hooks/useHaptics'
+import { authenticate } from '../shell/AppLock'
 import { DEFAULT_PREFS, useLockinStore } from '../../store/useLockinStore'
 import type { ThemePreference } from '../../theme/tokens'
-import { Button, Card, Divider, Grid, IconButton, Input, ScreenScroll, Section, Segmented, T, ToggleRow } from '../../ui'
+import { GLASS_SUPPORTED, Button, Card, Divider, Grid, IconButton, Input, ScreenScroll, Section, Segmented, T, ToggleRow } from '../../ui'
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -18,6 +20,87 @@ function Row({ label, value }: { label: string; value: string }) {
       <T variant="caption" mono numberOfLines={1} style={{ flex: 1 }} selectable>
         {value}
       </T>
+    </View>
+  )
+}
+
+function AccentPicker() {
+  const p = useTheme()
+  const accent = useLockinStore((s) => s.prefs.accent)
+  const setPrefs = useLockinStore((s) => s.setPrefs)
+  return (
+    <View style={{ gap: space.md }}>
+      <View style={styles.dataRow}>
+        <T variant="body" style={{ flex: 1 }}>
+          Accent
+        </T>
+        <T variant="caption" tone="accent">
+          {ACCENTS[accent].label}
+        </T>
+      </View>
+      <View style={styles.swatches}>
+        {(Object.keys(ACCENTS) as AccentKey[]).map((key) => {
+          const on = key === accent
+          const fill = ACCENTS[key][p.mode]
+          return (
+            <Pressable
+              key={key}
+              accessibilityRole="radio"
+              accessibilityLabel={`${ACCENTS[key].label} accent`}
+              accessibilityState={{ checked: on }}
+              onPress={() => {
+                haptic('light')
+                setPrefs({ accent: key })
+              }}
+              style={[styles.swatchRing, { borderColor: on ? fill : 'transparent' }]}
+            >
+              <View style={[styles.swatch, { backgroundColor: fill }]}>{on ? <Check size={18} color={ACCENTS[key].on} strokeWidth={2.5} /> : null}</View>
+            </Pressable>
+          )
+        })}
+      </View>
+    </View>
+  )
+}
+
+function TerminalThemePicker() {
+  const p = useTheme()
+  const current = useLockinStore((s) => s.prefs.terminalTheme)
+  const setPrefs = useLockinStore((s) => s.setPrefs)
+  return (
+    <View style={{ gap: space.md }}>
+      <T variant="body">Colors</T>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -space.xl }} contentContainerStyle={{ gap: space.md, paddingHorizontal: space.xl }}>
+        {(Object.keys(TERMINAL_THEMES) as TerminalThemeKey[]).map((key) => {
+          const t = TERMINAL_THEMES[key]
+          const on = key === current
+          const line = { fontFamily: font.mono, fontSize: 10, lineHeight: 15 }
+          return (
+            <Pressable
+              key={key}
+              accessibilityRole="radio"
+              accessibilityLabel={`${t.label} terminal colors`}
+              accessibilityState={{ checked: on }}
+              onPress={() => {
+                haptic('light')
+                setPrefs({ terminalTheme: key })
+              }}
+              style={{ gap: space.sm, alignItems: 'center' }}
+            >
+              <View style={[styles.themeCard, { backgroundColor: t.bg, borderColor: on ? p.accent : p.hairlineStrong }]}>
+                <T style={[line, { color: t.ansi[2] }]}>root@box</T>
+                <T style={[line, { color: t.text }]}>$ ls</T>
+                <T style={[line, { color: t.ansi[4] }]}>
+                  apps <T style={[line, { color: t.ansi[3] }]}>run.sh</T>
+                </T>
+              </View>
+              <T variant="meta" weight={on ? 'medium' : 'regular'} tone={on ? 'accent' : 'secondary'}>
+                {t.label}
+              </T>
+            </Pressable>
+          )
+        })}
+      </ScrollView>
     </View>
   )
 }
@@ -55,8 +138,55 @@ export function SettingsScreen(_: { active: boolean }) {
             { value: 'dark', label: 'Dark', icon: Moon },
           ]}
         />
+        <AccentPicker />
         <Divider />
+        {GLASS_SUPPORTED ? (
+          <>
+            <View style={{ gap: space.md }}>
+              <View style={{ gap: 2 }}>
+                <T variant="body">Liquid Glass</T>
+                <T variant="caption" tone="muted">
+                  Tab bar, buttons, switches and sheets
+                </T>
+              </View>
+              <Segmented
+                value={prefs.glass}
+                onChange={(glass) => setPrefs({ glass })}
+                options={[
+                  { value: 'clear', label: 'Clear' },
+                  { value: 'frosted', label: 'Frosted' },
+                  { value: 'off', label: 'Off' },
+                ]}
+              />
+            </View>
+            <Divider />
+          </>
+        ) : null}
         <ToggleRow title="Haptic feedback" subtitle="Light taps on presses and selections" value={prefs.haptics} onChange={(v) => setPrefs({ haptics: v })} />
+      </Card>
+    </Section>
+  )
+
+  const toggleLock = async (on: boolean) => {
+    // Prove it works before turning it on, and that it is you before turning it off.
+    const ok = await authenticate(on ? 'Turn on app lock' : 'Turn off app lock').catch(() => false)
+    if (ok) setPrefs({ appLock: on })
+    else notify(on ? 'App lock stays off' : 'App lock stays on')
+  }
+
+  const behavior = (
+    <Section title="Lock and connection">
+      <Card padding={space.lg} style={{ gap: space.xs }}>
+        <ToggleRow
+          title={Platform.OS === 'ios' ? 'Lock with Face ID' : 'App lock'}
+          subtitle="Asks each time you come back to the app"
+          value={prefs.appLock}
+          onChange={(v) => void toggleLock(v)}
+        />
+        <Divider />
+        <ToggleRow title="Reconnect by itself" subtitle="When the link drops or the phone was asleep" value={prefs.autoReconnect} onChange={(v) => setPrefs({ autoReconnect: v })} />
+        <Divider />
+        <ToggleRow title="Keep the screen on" subtitle="While connected to a server" value={prefs.keepAwake} onChange={(v) => setPrefs({ keepAwake: v })} />
       </Card>
     </Section>
   )
@@ -64,6 +194,8 @@ export function SettingsScreen(_: { active: boolean }) {
   const terminal = (
     <Section title="Terminal and editor">
       <Card style={{ gap: space.lg }}>
+        <TerminalThemePicker />
+        <Divider />
         <View style={styles.stepper}>
           <View style={{ flex: 1, gap: 2 }}>
             <T variant="body">Text size</T>
@@ -79,7 +211,7 @@ export function SettingsScreen(_: { active: boolean }) {
         </View>
         <View style={[styles.preview, { backgroundColor: p.terminalBg, borderColor: p.hairline }]}>
           <T style={{ fontFamily: font.mono, fontSize: fs, lineHeight: Math.round(fs * 1.45), color: p.terminalText }}>
-            root@box:~$ uptime{'\n'}
+            <T style={{ fontFamily: font.mono, fontSize: fs, color: p.terminalAnsi[2] }}>root@box</T>:<T style={{ fontFamily: font.mono, fontSize: fs, color: p.terminalAnsi[4] }}>~</T>$ uptime{'\n'}
             <T style={{ fontFamily: font.mono, fontSize: fs, color: p.terminalMuted }}> 14:02 up 12 days, load 0.24 0.19 0.12</T>
           </T>
         </View>
@@ -186,7 +318,7 @@ export function SettingsScreen(_: { active: boolean }) {
         Lock in {version}
       </T>
       <T variant="meta" tone="muted" mono>
-        SSH via JSch · keys stay on the server
+        SSH via {Platform.OS === 'ios' ? 'libssh2' : 'JSch'} · no passwords stored
       </T>
     </View>
   )
@@ -201,6 +333,7 @@ export function SettingsScreen(_: { active: boolean }) {
       {size === 'compact' ? (
         <>
           {appearance}
+          {behavior}
           {terminal}
           {remote}
           {sessionCard}
@@ -214,6 +347,7 @@ export function SettingsScreen(_: { active: boolean }) {
           </View>
           <View style={{ gap: space.x3 }}>
             {sessionCard}
+            {behavior}
             {remote}
             {data}
           </View>
@@ -225,6 +359,10 @@ export function SettingsScreen(_: { active: boolean }) {
 }
 
 const styles = StyleSheet.create({
+  swatches: { flexDirection: 'row', justifyContent: 'space-between' },
+  swatchRing: { padding: 3, borderRadius: 27, borderWidth: 2 },
+  swatch: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  themeCard: { width: 96, borderRadius: radius.control, borderWidth: 2, padding: space.sm + 2 },
   kv: { flexDirection: 'row', gap: space.md, alignItems: 'center' },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   preview: { borderRadius: radius.control, borderWidth: 1, padding: space.md },

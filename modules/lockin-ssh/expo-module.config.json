@@ -1,6 +1,9 @@
 {
-  "platforms": ["android"],
+  "platforms": ["android", "apple"],
   "android": {
     "modules": ["com.k1ngbronxo.lockin.ssh.LockinSshModule"]
+  },
+  "apple": {
+    "modules": ["LockinSshModule"]
   }
 }

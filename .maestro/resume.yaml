@@ -1,0 +1,16 @@
+# Run after the server restarted: the app must reconnect by itself.
+appId: app.lockin.ssh
+---
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- waitForAnimationToEnd
+- takeScreenshot: 12-lock-or-unlocked
+- extendedWaitUntil: { visible: "Reconnected.*|Files", timeout: 30000 }
+- tapOn: "Files"
+- extendedWaitUntil: { visible: "Actions for notes.md", timeout: 30000 }
+- takeScreenshot: 13-reconnected
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd
+- takeScreenshot: 14-landscape
+- setOrientation: PORTRAIT

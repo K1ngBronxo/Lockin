@@ -1,8 +1,9 @@
 import React, { useEffect } from 'react'
-import { Platform, StyleSheet, View } from 'react-native'
+import { AppState, Platform, StyleSheet, View } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import * as SystemUI from 'expo-system-ui'
 import * as NavigationBar from 'expo-navigation-bar'
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import { useFonts } from 'expo-font'
 import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular'
 import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium'
@@ -18,7 +19,9 @@ import { useLockinStore, type TabKey } from './src/store/useLockinStore'
 import { sshClient } from './src/services/sshClient'
 import { StatusStrip } from './src/features/status/StatusStrip'
 import { ActivitySheet } from './src/features/status/ActivitySheet'
-import { BottomBar, Rail, Sidebar } from './src/features/shell/Navigation'
+import { AppLock } from './src/features/shell/AppLock'
+import { FLOATING_BAR } from './src/hooks/useBottomSpace'
+import { BottomBar, FloatingBar, Rail, Sidebar } from './src/features/shell/Navigation'
 import { ConnectScreen } from './src/features/connect/ConnectScreen'
 import { FilesScreen } from './src/features/files/FilesScreen'
 import { TerminalScreen } from './src/features/terminal/TerminalScreen'
@@ -56,6 +59,8 @@ function Shell() {
   const hydrate = useLockinStore((s) => s.hydrate)
   const refreshLatency = useLockinStore((s) => s.refreshLatency)
   const updateUploadProgress = useLockinStore((s) => s.updateUploadProgress)
+  const hydrated = useLockinStore((s) => s.hydrated)
+  const keepAwake = useLockinStore((s) => s.prefs.keepAwake)
   const activeTab = useLockinStore((s) => s.activeTab)
   const setActiveTab = useLockinStore((s) => s.setActiveTab)
   const sessionId = session?.sessionId
@@ -85,8 +90,22 @@ function Shell() {
     if (!sessionId) return
     void refreshLatency()
     const timer = setInterval(() => void refreshLatency(), 15000)
-    return () => clearInterval(timer)
+    // iOS drops sockets while the app is suspended, so check the link on return.
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void refreshLatency()
+    })
+    return () => {
+      clearInterval(timer)
+      sub.remove()
+    }
   }, [sessionId, refreshLatency])
+
+  const stayOn = Boolean(session) && keepAwake
+  useEffect(() => {
+    if (!stayOn) return
+    void activateKeepAwakeAsync('lockin').catch(() => {})
+    return () => void deactivateKeepAwake('lockin').catch(() => {})
+  }, [stayOn])
 
   // Fallback back behavior: return to Files before leaving the app.
   useBackHandler(
@@ -100,12 +119,16 @@ function Shell() {
 
   const statusBar = <StatusBar style={p.mode === 'dark' ? 'light' : 'dark'} translucent backgroundColor="transparent" />
 
+  // Wait for preferences, so a locked app never flashes its content.
+  if (!hydrated) return <View style={[styles.root, { backgroundColor: p.bg }]}>{statusBar}</View>
+
   if (!session) {
     return (
       <View style={[styles.root, { backgroundColor: p.bg }]}>
         {statusBar}
         <ConnectScreen />
         <ActivitySheet />
+        <AppLock />
       </View>
     )
   }
@@ -123,7 +146,7 @@ function Shell() {
       {size === 'compact' ? (
         <View style={{ flex: 1, paddingTop: insets.top }}>
           {main}
-          <BottomBar />
+          {FLOATING_BAR ? <FloatingBar /> : <BottomBar />}
         </View>
       ) : (
         <View style={{ flex: 1, flexDirection: 'row' }}>
@@ -132,6 +155,7 @@ function Shell() {
         </View>
       )}
       <ActivitySheet />
+      <AppLock />
     </View>
   )
 }

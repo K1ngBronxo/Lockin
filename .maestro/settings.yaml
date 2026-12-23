@@ -1,0 +1,30 @@
+appId: app.lockin.ssh
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil: { visible: "Your servers, from your pocket", timeout: 60000 }
+- tapOn: "ssh root@instabox.sh"
+- inputText: "ssh -p 2222 root@127.0.0.1"
+- pressKey: Enter
+- runFlow:
+    when: { visible: { text: "Connect", enabled: true } }
+    commands:
+      - tapOn: { text: "Connect", enabled: true, optional: true }
+- extendedWaitUntil: { visible: "Actions for notes.md", timeout: 30000 }
+- tapOn: "Settings"
+- waitForAnimationToEnd
+- takeScreenshot: 08-settings
+- scrollUntilVisible: { element: "Violet accent", centerElement: true }
+- tapOn: "Violet accent"
+- tapOn: "Clear"
+- waitForAnimationToEnd
+- takeScreenshot: 09-violet-clear
+- scrollUntilVisible: { element: "Lock with Face ID", centerElement: true }
+- tapOn: "Lock with Face ID"
+- tapOn: { text: "OK|Allow", optional: true }
+- waitForAnimationToEnd
+- takeScreenshot: 10-toggles
+- scrollUntilVisible: { element: "Phosphor terminal colors", centerElement: true }
+- tapOn: "Phosphor terminal colors"
+- waitForAnimationToEnd
+- takeScreenshot: 11-themes

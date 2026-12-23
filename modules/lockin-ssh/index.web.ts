@@ -1,6 +1,6 @@
 /**
  * Web preview stand-in for the native SSH module. Metro only picks this file
- * for web builds, so it never ships in the Android APK. It returns plausible
+ * for web builds, so it never ships in the installed apps. It returns plausible
  * data so every screen can be rendered and checked in a browser.
  */
 import type { LockinSshNativeModule, NativeFileEntry, ShellOutputEvent, UploadProgressEvent } from './types'
@@ -86,7 +86,7 @@ const mock: LockinSshNativeModule = {
     return `${destDir}/${fileName}`
   },
   async downloadFile(_s, path) {
-    return `/storage/emulated/0/Android/data/com.k1ngbronxo.lockin/files/Download/LockIn/${path.split('/').pop()}`
+    return `/downloads/${path.split('/').pop()}`
   },
   async execCommand(_s, command) {
     if (command.includes('CPU=')) {
@@ -123,7 +123,7 @@ const mock: LockinSshNativeModule = {
       () =>
         emit('onShellOutput', {
           tabId,
-          data: 'Welcome to Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-49-generic x86_64)\r\n\r\nLast login: Sat Dec 20 22:41:07 2026 from 10.0.0.4\r\nroot@box:~# ',
+          data: 'Welcome to Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-49-generic x86_64)\r\n\r\nLast login: Sat Dec 20 22:41:07 2026 from 10.0.0.4\r\n\u001b[1;32mroot@box\u001b[0m:\u001b[1;34m~\u001b[0m# ',
         }),
       300,
     )
@@ -137,7 +137,7 @@ const mock: LockinSshNativeModule = {
         : cmd
           ? ''
           : ''
-    setTimeout(() => emit('onShellOutput', { tabId, data: `${cmd}\r\n${out}root@box:~# ` }), 120)
+    setTimeout(() => emit('onShellOutput', { tabId, data: `${cmd}\r\n${out}\u001b[1;32mroot@box\u001b[0m:\u001b[1;34m~\u001b[0m# ` }), 120)
     return true
   },
   async resizeShell() {

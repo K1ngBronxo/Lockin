@@ -2,7 +2,8 @@ name: Android release APK
 
 on:
   push:
-    branches: ['claude/**', 'main']
+    # The iOS branch has its own workflow and must not replace the Android release.
+    branches: ['claude/**', '!claude/adoring-faraday-m2235w', 'main']
     paths-ignore: ['README.md']
   workflow_dispatch:
 

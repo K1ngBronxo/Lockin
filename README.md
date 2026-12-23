@@ -1,8 +1,8 @@
 # Lock in
 
-An Android SSH and SFTP client for people who run their own servers. Browse and edit files, run shells and watch load on any box you can reach over SSH, from a phone, tablet or foldable.
+An Android and iPhone SSH and SFTP client for people who run their own servers. Browse and edit files, run shells and watch load on any box you can reach over SSH, from a phone, tablet or foldable.
 
-Built with Expo (prebuild workflow), React Native and a Kotlin SSH module backed by JSch.
+Built with Expo (prebuild workflow), React Native and a native SSH module: Kotlin with JSch on Android, Swift with libssh2 on iOS.
 
 ## What it does
 
@@ -13,13 +13,22 @@ Built with Expo (prebuild workflow), React Native and a Kotlin SSH module backed
 - **InstaBox**: link an API key to wake, pause, stop or restart machines, and wake-then-connect in one tap.
 - **Status strip and Activity**: a quiet strip at the top shows the link LED, host, latency and what is happening. Tap it for session details, transfers and a log.
 
+- **Looks**: Liquid Glass controls on iPhone (Apple's own on iOS 26, a blur-based match before that), five accents, five terminal color themes, light and dark.
+- **Lock and connection**: Face ID or passcode lock, reconnect after a dropped link, keep the screen on.
+
+The app does not check SSH host keys, on either platform. Only connect over networks you trust.
+
+## iPhone
+
+The IPA on the releases page is unsigned. Sign it with a sideloading tool such as AltStore, SideStore or Sideloadly. It needs iOS 15.1 or later. Downloads appear in the Files app under Lock in.
+
 ## Layout
 
 The app adapts to the window size:
 
 | Width | Navigation |
 | --- | --- |
-| under 600 dp (phones) | bottom bar |
+| under 600 dp (phones) | bottom bar, a floating glass bar on iPhone |
 | 600 to 959 dp (large phones in landscape, small tablets, foldables) | side rail |
 | 960 dp and up (tablets, desktop mode) | sidebar with session block |
 
@@ -43,12 +52,13 @@ src/
     settings/                Settings screen
     status/                  Status strip, Activity sheet
     shell/                   Navigation (bottom bar, rail, sidebar), wordmark
-modules/lockin-ssh/          Kotlin Expo module (JSch + BouncyCastle); index.web.ts is a browser mock
+modules/lockin-ssh/          Kotlin (JSch) and Swift (C core over libssh2) Expo module; index.web.ts is a browser mock
+modules/lockin-glass/        Liquid Glass view for iOS
 ```
 
 ## Design
 
-The interface follows one direction: exact, nocturnal, unhurried, like a server rack at night. Surfaces are graphite neutrals with hairline borders. Amber is the only accent and appears on the primary action, the selection and the key figure. The Monitor chart and the terminal carry the visual weight. The square link LED in the status strip is the one recurring detail. Type is Inter with JetBrains Mono for paths, figures and code.
+The interface follows one direction: exact, nocturnal, unhurried, like a server rack at night. Surfaces are graphite neutrals with hairline borders. The accent is amber unless the user picks another, and it appears on the primary action, the selection and the key figure. The Monitor chart and the terminal carry the visual weight. The square link LED in the status strip is the one recurring detail. Type is Inter with JetBrains Mono for paths, figures and code.
 
 ## Develop
 

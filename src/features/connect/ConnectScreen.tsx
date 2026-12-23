@@ -11,6 +11,7 @@ import { Button, Card, Divider, Input, Led, ListRow, Section, Sheet, T, ToggleRo
 import { haptic } from '../../hooks/useHaptics'
 import { Wordmark } from '../shell/Wordmark'
 import { InstaboxPanel } from './InstaboxPanel'
+import { Glow } from './Glow'
 
 function HostActions({ host, onClose }: { host: RecentHost | null; onClose: () => void }) {
   const removeRecentHost = useLockinStore((s) => s.removeRecentHost)
@@ -166,7 +167,7 @@ export function ConnectScreen() {
       <Button label={connecting ? notice?.text ?? 'Connecting' : 'Connect'} variant="accent" onPress={connect} disabled={!canConnect} loading={connecting} />
       {!sshClient.isNativeAvailable() ? (
         <T variant="meta" tone="muted" align="center">
-          SSH runs in the Android build only
+          SSH runs in the installed app only
         </T>
       ) : null}
     </Card>
@@ -212,9 +213,10 @@ export function ConnectScreen() {
   )
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: p.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Glow />
       <ScrollView
-        style={{ flex: 1, backgroundColor: p.bg }}
+        style={{ flex: 1 }}
         contentContainerStyle={{
           paddingTop: insets.top + (wide ? space.x5 : space.xxl),
           paddingBottom: insets.bottom + space.x4,

@@ -1,9 +1,10 @@
 import React from 'react'
 import type { IconType } from './icon'
-import { Pressable, Switch, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
 import { useTheme } from '../theme/useTheme'
 import { radius, space } from '../theme/tokens'
 import { T } from './Text'
+import { Toggle } from './Toggle'
 
 export function ProgressBar({ value, tone = 'accent', height = 4 }: { value: number; tone?: 'accent' | 'neutral' | 'negative' | 'positive'; height?: number }) {
   const p = useTheme()
@@ -32,7 +33,6 @@ export function ToggleRow({
   value: boolean
   onChange: (v: boolean) => void
 }) {
-  const p = useTheme()
   return (
     <Pressable
       accessibilityRole="switch"
@@ -49,13 +49,7 @@ export function ToggleRow({
           </T>
         ) : null}
       </View>
-      <Switch
-        value={value}
-        onValueChange={onChange}
-        trackColor={{ false: p.raised, true: p.accent }}
-        thumbColor={value ? p.onAccent : p.textMuted}
-        ios_backgroundColor={p.raised}
-      />
+      <Toggle value={value} onChange={onChange} />
     </Pressable>
   )
 }

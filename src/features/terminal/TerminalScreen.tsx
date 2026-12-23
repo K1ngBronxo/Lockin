@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native'
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native'
 import * as Clipboard from 'expo-clipboard'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AArrowDown, AArrowUp, BookMarked, Copy, Eraser, Plus, SendHorizontal, Trash2, X } from 'lucide-react-native'
 import { useTheme } from '../../theme/useTheme'
 import { useLayout } from '../../hooks/useLayout'
@@ -8,6 +9,10 @@ import { font, radius, space } from '../../theme/tokens'
 import { useLockinStore } from '../../store/useLockinStore'
 import { sshClient } from '../../services/sshClient'
 import { haptic } from '../../hooks/useHaptics'
+import { useBottomSpace } from '../../hooks/useBottomSpace'
+import { useKeyboardInset } from '../../hooks/useKeyboardInset'
+import { applyOutput, plainText } from './ansi'
+import { TerminalText } from './TerminalText'
 import { Button, Divider, IconButton, Input, Keycap, ListRow, Section, Sheet, T } from '../../ui'
 
 interface TermTab {
@@ -15,26 +20,6 @@ interface TermTab {
   index: number
   buffer: string
   status: 'opening' | 'open' | 'closed'
-}
-
-const MAX_BUFFER = 40000
-
-/** Strips ANSI control sequences and applies backspaces for a readable mono buffer. */
-function applyOutput(prev: string, raw: string): string {
-  const cleaned = raw
-    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    .replace(/\u001b\][^\u0007\u001b]*(\u0007|\u001b\\)/g, '')
-    .replace(/\u001b[()][0-9A-Za-z]/g, '')
-    .replace(/\u001b[=>78]/g, '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '')
-    .replace(/\u0007/g, '')
-  let out = prev
-  for (const ch of cleaned) {
-    if (ch === '\b') out = out.slice(0, -1)
-    else out += ch
-  }
-  return out.length > MAX_BUFFER ? out.slice(-MAX_BUFFER) : out
 }
 
 const KEYS: Array<{ label: string; seq?: string; mod?: 'ctrl' | 'alt'; a11y?: string }> = [
@@ -59,6 +44,9 @@ const KEYS: Array<{ label: string; seq?: string; mod?: 'ctrl' | 'alt'; a11y?: st
 export function TerminalScreen({ active }: { active: boolean }) {
   const p = useTheme()
   const { size, gutter } = useLayout()
+  const insets = useSafeAreaInsets()
+  /** Space already left under this screen by the shell (side navigation only) */
+  const below = size === 'compact' ? 0 : insets.bottom
   const session = useLockinStore((s) => s.session)
   const sessionId = session?.sessionId
   const prefs = useLockinStore((s) => s.prefs)
@@ -85,6 +73,23 @@ export function TerminalScreen({ active }: { active: boolean }) {
   tabsRef.current = tabs
 
   const fontSize = prefs.terminalFontSize
+  const bottomSpace = useBottomSpace()
+  const keyboard = useKeyboardInset()
+
+  // Tell the server how many characters fit, so output wraps at the screen edge.
+  const [pane, setPane] = useState({ width: 0, height: 0 })
+  const cols = pane.width ? Math.max(20, Math.floor((pane.width - space.md * 2 - 2) / (fontSize * 0.6))) : 80
+  const rows = pane.height ? Math.max(6, Math.floor((pane.height - space.md * 2) / Math.round(fontSize * 1.45))) : 30
+  const grid = useRef({ cols, rows })
+  grid.current = { cols, rows }
+  const openIds = tabs.filter((t) => t.status === 'open').map((t) => t.id).join(',')
+  useEffect(() => {
+    if (!openIds) return
+    const timer = setTimeout(() => {
+      openIds.split(',').forEach((id) => void sshClient.resizeShell(id, cols, rows).catch(() => {}))
+    }, 200)
+    return () => clearTimeout(timer)
+  }, [cols, rows, openIds])
   const activeTab = tabs.find((t) => t.id === activeId) ?? tabs[0] ?? null
 
   const openTab = useCallback(async (): Promise<string | null> => {
@@ -95,7 +100,7 @@ export function TerminalScreen({ active }: { active: boolean }) {
     setTabs((prev) => [...prev, tab])
     setActiveId(id)
     try {
-      await sshClient.openShell(sessionId, id, 80, 30)
+      await sshClient.openShell(sessionId, id, grid.current.cols, grid.current.rows)
       setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'open' } : t)))
       return id
     } catch (err) {
@@ -202,7 +207,7 @@ export function TerminalScreen({ active }: { active: boolean }) {
 
   const copyBuffer = async () => {
     if (!activeTab) return
-    await Clipboard.setStringAsync(activeTab.buffer.slice(-8000))
+    await Clipboard.setStringAsync(plainText(activeTab.buffer).slice(-8000))
     notify('Terminal output copied')
   }
 
@@ -212,7 +217,7 @@ export function TerminalScreen({ active }: { active: boolean }) {
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: p.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <View style={{ flex: 1, backgroundColor: p.bg, paddingBottom: active && keyboard ? Math.max(0, keyboard - below) : bottomSpace }}>
       <View style={[styles.header, { paddingHorizontal: gutter, paddingTop: size === 'compact' ? space.md : space.xl }]}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabStrip} style={{ flex: 1 }}>
           {tabs.map((t) => {
@@ -252,7 +257,7 @@ export function TerminalScreen({ active }: { active: boolean }) {
       </View>
 
       <View style={[styles.paneWrap, { paddingHorizontal: gutter }]}>
-        <Pressable style={[styles.pane, { backgroundColor: p.terminalBg, borderColor: p.hairline }]} onPress={() => inputRef.current?.focus()} onLongPress={() => void copyBuffer()} accessibilityLabel="Terminal output">
+        <Pressable onLayout={(e) => setPane({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })} style={[styles.pane, { backgroundColor: p.terminalBg, borderColor: p.hairline }]} onPress={() => inputRef.current?.focus()} onLongPress={() => void copyBuffer()} accessibilityLabel="Terminal output">
           <ScrollView
             ref={scrollRef}
             onContentSizeChange={() => active && scrollRef.current?.scrollToEnd({ animated: false })}
@@ -260,12 +265,7 @@ export function TerminalScreen({ active }: { active: boolean }) {
             keyboardShouldPersistTaps="handled"
           >
             {activeTab ? (
-              <T
-                selectable
-                style={{ fontFamily: font.mono, fontSize, lineHeight: Math.round(fontSize * 1.45), color: p.terminalText }}
-              >
-                {activeTab.buffer || (activeTab.status === 'opening' ? `Opening shell on ${session?.host}…` : '')}
-              </T>
+              <TerminalText buffer={activeTab.buffer || (activeTab.status === 'opening' ? `Opening shell on ${session?.host}…` : '')} fontSize={fontSize} />
             ) : (
               <T style={{ fontFamily: font.mono, fontSize, color: p.terminalMuted }}>No shell open. Tap + to start one.</T>
             )}
@@ -304,6 +304,8 @@ export function TerminalScreen({ active }: { active: boolean }) {
             autoCorrect={false}
             spellCheck={false}
             returnKeyType="send"
+            keyboardAppearance={p.mode}
+            smartInsertDelete={false}
             blurOnSubmit={false}
             onSubmitEditing={() => void submit()}
             selectionColor={p.accent}
@@ -353,7 +355,7 @@ export function TerminalScreen({ active }: { active: boolean }) {
           </Section>
         ) : null}
       </Sheet>
-    </KeyboardAvoidingView>
+    </View>
   )
 }
 

@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { create } from 'zustand'
 import { instaboxApi, type InstaboxMachine } from '../services/instaboxApi'
 import { parseSshHostUrl, sshClient } from '../services/sshClient'
-import type { ThemePreference } from '../theme/tokens'
+import type { AccentKey, TerminalThemeKey, ThemePreference } from '../theme/tokens'
 
 const RECENT_HOSTS_KEY = '@lockin/recent_hosts_v1'
 const INSTABOX_TOKEN_KEY = '@lockin/instabox_token_v1'
@@ -68,6 +68,16 @@ export interface Snippet {
 
 export interface Prefs {
   theme: ThemePreference
+  accent: AccentKey
+  terminalTheme: TerminalThemeKey
+  /** Liquid Glass on controls, sheets and the tab bar */
+  glass: 'off' | 'frosted' | 'clear'
+  /** Ask for Face ID, Touch ID or the passcode when the app opens */
+  appLock: boolean
+  /** Reconnect when the link drops, for example after the phone was locked */
+  autoReconnect: boolean
+  /** Keep the screen on while connected */
+  keepAwake: boolean
   haptics: boolean
   terminalFontSize: number
   streamPort: number
@@ -89,6 +99,12 @@ const DEFAULT_SNIPPETS: Snippet[] = [
 
 export const DEFAULT_PREFS: Prefs = {
   theme: 'system',
+  accent: 'amber',
+  terminalTheme: 'graphite',
+  glass: 'frosted',
+  appLock: false,
+  autoReconnect: true,
+  keepAwake: false,
   haptics: true,
   terminalFontSize: 13,
   streamPort: 6080,
@@ -112,6 +128,9 @@ interface LockinStore {
   session: ActiveSession | null
   connecting: boolean
   connectError: string | null
+  reconnecting: boolean
+  /** App lock is showing. Sheets hide while it is. */
+  locked: boolean
 
   instaboxToken: string
   instaboxUserEmail: string | null
@@ -155,6 +174,9 @@ interface LockinStore {
   connectHost: (rawUrl: string, port: number, saveToHistory: boolean) => Promise<boolean>
   disconnect: () => Promise<void>
   refreshLatency: () => Promise<void>
+  /** Opens a new link to the current server, or ends the session if it is gone */
+  reconnect: () => Promise<void>
+  setLocked: (locked: boolean) => void
   removeRecentHost: (id: string) => Promise<void>
   togglePinHost: (id: string) => Promise<void>
   renameHost: (id: string, label: string) => Promise<void>
@@ -210,6 +232,8 @@ export const useLockinStore = create<LockinStore>((set, get) => {
     session: null,
     connecting: false,
     connectError: null,
+    reconnecting: false,
+    locked: false,
 
     instaboxToken: '',
     instaboxUserEmail: null,
@@ -247,7 +271,7 @@ export const useLockinStore = create<LockinStore>((set, get) => {
           if (Array.isArray(parsed)) recentHosts = sortHosts(parsed)
         }
         const instaboxToken = rawToken?.trim() || ''
-        set({ hydrated: true, prefs, recentHosts, instaboxToken })
+        set({ hydrated: true, prefs, recentHosts, instaboxToken, locked: prefs.appLock })
         if (instaboxToken) void get().refreshInstaboxMachines()
       } catch {
         set({ hydrated: true })
@@ -474,14 +498,54 @@ export const useLockinStore = create<LockinStore>((set, get) => {
 
     refreshLatency: async () => {
       const session = get().session
-      if (!session) return
+      if (!session || get().reconnecting) return
       try {
         const latencyMs = await sshClient.ping(session.sessionId)
         set((s) => (s.session ? { session: { ...s.session, latencyMs } } : {}))
-      } catch {
-        // transient ping failure
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : ''
+        const lost = /SESSION_(DISCONNECTED|NOT_FOUND)/.test(msg)
+        if (lost && get().session?.sessionId === session.sessionId) await get().reconnect()
       }
     },
+
+    reconnect: async () => {
+      const old = get().session
+      if (!old || get().reconnecting) return
+      const still = () => get().session?.sessionId === old.sessionId
+      set({ reconnecting: true, streamLocalPort: null })
+      await sshClient.disconnect(old.sessionId).catch(() => {})
+      let failure = 'The connection was lost'
+      try {
+        if (get().prefs.autoReconnect) {
+          for (let attempt = 1; attempt <= 3 && still(); attempt += 1) {
+            get().setProgressNotice('Reconnecting')
+            try {
+              const next = await sshClient.connectPasswordless(`${old.username}@${old.host}`, old.port)
+              if (!still()) {
+                await sshClient.disconnect(next.sessionId).catch(() => {})
+                return
+              }
+              set({ session: { ...next, connectedAt: Date.now() } })
+              get().notify('Reconnected', 'positive')
+              return
+            } catch (err) {
+              if (err instanceof Error) failure = err.message
+              if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 1500))
+            }
+          }
+        }
+        if (still()) {
+          await get().disconnect()
+          set({ connectError: failure })
+          log(failure, 'negative')
+        }
+      } finally {
+        set({ reconnecting: false })
+      }
+    },
+
+    setLocked: (locked) => set({ locked }),
 
     removeRecentHost: async (id) => {
       const next = get().recentHosts.filter((h) => h.id !== id)

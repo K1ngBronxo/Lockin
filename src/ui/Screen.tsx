@@ -2,6 +2,7 @@ import React from 'react'
 import { ScrollView, View, type RefreshControlProps, type StyleProp, type ViewStyle } from 'react-native'
 import { useTheme } from '../theme/useTheme'
 import { useLayout } from '../hooks/useLayout'
+import { useBottomSpace } from '../hooks/useBottomSpace'
 import { layout, space } from '../theme/tokens'
 import { T } from './Text'
 
@@ -57,10 +58,14 @@ export function ScreenScroll({
   bottomInset?: number
 }) {
   const p = useTheme()
+  const bottomSpace = useBottomSpace()
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: p.bg }}
-      contentContainerStyle={{ paddingBottom: space.x3 + bottomInset }}
+      contentContainerStyle={{ paddingBottom: space.x3 + bottomInset + bottomSpace }}
+      scrollIndicatorInsets={{ bottom: bottomSpace }}
+      automaticallyAdjustKeyboardInsets
+      keyboardDismissMode="interactive"
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
       refreshControl={refreshControl}

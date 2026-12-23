@@ -41,6 +41,7 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
           cursorColor={p.accent}
           autoCapitalize="none"
           autoCorrect={false}
+          keyboardAppearance={p.mode}
           {...rest}
           style={[
             styles.input,

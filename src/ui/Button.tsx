@@ -5,6 +5,7 @@ import { useTheme } from '../theme/useTheme'
 import { radius, space } from '../theme/tokens'
 import { haptic } from '../hooks/useHaptics'
 import { T } from './Text'
+import { Glass, useGlass } from './Glass'
 
 export type ButtonVariant = 'primary' | 'accent' | 'secondary' | 'ghost' | 'danger'
 
@@ -53,6 +54,9 @@ export function Button({
   const height = size === 'md' ? 44 : 36
   const isDisabled = disabled || loading
   const muted = disabled && !loading && (variant === 'primary' || variant === 'accent')
+  const glass = useGlass() !== 'off'
+  const glassFill = glass && variant !== 'ghost' && !muted
+  const outlined = !glassFill && (variant === 'secondary' || variant === 'danger')
 
   return (
     <Pressable
@@ -70,16 +74,18 @@ export function Button({
         {
           height,
           paddingHorizontal: size === 'md' ? space.xl : space.md,
-          backgroundColor: muted ? p.raised : bg,
-          borderColor: variant === 'secondary' || variant === 'danger' ? p.hairlineStrong : 'transparent',
-          borderWidth: variant === 'secondary' || variant === 'danger' ? StyleSheet.hairlineWidth : 0,
+          borderRadius: glass ? height / 2 : radius.control,
+          backgroundColor: muted ? p.raised : glassFill ? 'transparent' : bg,
+          borderColor: outlined ? p.hairlineStrong : 'transparent',
+          borderWidth: outlined ? StyleSheet.hairlineWidth : 0,
           opacity: muted ? 1 : isDisabled ? 0.45 : pressed ? 0.82 : 1,
-          transform: [{ scale: pressed ? 0.98 : 1 }],
+          transform: [{ scale: pressed ? (glassFill ? 1.03 : 0.98) : 1 }],
         },
         flex && { flex: 1 },
         style,
       ]}
     >
+      {glassFill ? <Glass radius={height / 2} tint={variant === 'accent' || variant === 'primary' ? bg : undefined} /> : null}
       {loading ? (
         <ActivityIndicator size="small" color={muted ? p.textMuted : fg} />
       ) : (
@@ -96,7 +102,6 @@ export function Button({
 
 const styles = StyleSheet.create({
   base: {
-    borderRadius: radius.control,
     alignItems: 'center',
     justifyContent: 'center',
   },

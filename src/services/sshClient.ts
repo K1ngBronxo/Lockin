@@ -119,7 +119,7 @@ export function formatRelativeTime(ms: number): string {
 function requireNative() {
   if (!LockinSsh) {
     throw new Error(
-      'Native LockinSsh module is not loaded. Build with Expo prebuild / Android APK to use native SSH.',
+      'Native LockinSsh module is not loaded. Use the installed app, not the browser preview.',
     )
   }
   return LockinSsh
@@ -201,6 +201,11 @@ export const sshClient = {
 
   async writeShell(tabId: string, data: string): Promise<void> {
     await requireNative().writeShell(tabId, data)
+  },
+
+  async resizeShell(tabId: string, cols: number, rows: number): Promise<void> {
+    if (!LockinSsh) return
+    await LockinSsh.resizeShell(tabId, cols, rows)
   },
 
   async closeShell(tabId: string): Promise<void> {

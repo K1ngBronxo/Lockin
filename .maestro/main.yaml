@@ -1,0 +1,45 @@
+# Drives the real app against modules/lockin-ssh/test/server.py on port 2222.
+appId: app.lockin.ssh
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil: { visible: "Your servers, from your pocket", timeout: 60000 }
+- takeScreenshot: 01-connect
+- tapOn: "ssh root@instabox.sh"
+- inputText: "ssh -p 2222 root@127.0.0.1"
+- pressKey: Enter
+- runFlow:
+    when: { visible: { text: "Connect", enabled: true } }
+    commands:
+      - tapOn: { text: "Connect", enabled: true, optional: true }
+- extendedWaitUntil: { visible: "Actions for notes.md", timeout: 30000 }
+- takeScreenshot: 02-files
+# One sheet closes while the next one opens
+- tapOn: "Actions for notes.md"
+- waitForAnimationToEnd
+- takeScreenshot: 03-actions
+- tapOn: "Rename"
+- extendedWaitUntil: { visible: "Cancel", timeout: 8000 }
+- takeScreenshot: 04-rename
+- tapOn: "Cancel"
+- waitForAnimationToEnd
+- tapOn: "Actions for notes.md"
+- waitForAnimationToEnd
+- tapOn: "Open in editor"
+- extendedWaitUntil: { visible: "Save", timeout: 8000 }
+- takeScreenshot: 05-editor
+- tapOn: { text: "Close", index: 0 }
+- waitForAnimationToEnd
+- tapOn: "Actions for notes.md"
+- waitForAnimationToEnd
+- tapOn: "Download to phone"
+- extendedWaitUntil: { visible: "Saved notes.md.*", timeout: 8000 }
+- tapOn: "Terminal"
+- extendedWaitUntil: { visible: "Type a command", timeout: 15000 }
+- tapOn: "Type a command"
+- inputText: "ls -G; echo glass-$((40+2))"
+- waitForAnimationToEnd
+- takeScreenshot: 06-terminal-keyboard
+- pressKey: Enter
+- extendedWaitUntil: { visible: "(?s).*glass-42.*", timeout: 10000 }
+- takeScreenshot: 07-terminal

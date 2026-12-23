@@ -2,7 +2,7 @@
   "expo": {
     "name": "Lock in",
     "slug": "lockin",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "icon": "./assets/icon.png",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
@@ -36,7 +36,29 @@
     "plugins": [
       "expo-document-picker",
       "expo-font",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Lock in uses Face ID to keep your servers private."
+        }
+      ],
       "./plugins/withPackagingExcludes"
-    ]
+    ],
+    "ios": {
+      "bundleIdentifier": "app.lockin.ssh",
+      "buildNumber": "1",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Lock in uses Face ID to keep your servers private.",
+        "NSLocalNetworkUsageDescription": "Lock in connects to servers on your local network over SSH.",
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSAllowsArbitraryLoadsInWebContent": true
+        }
+      }
+    }
   }
 }
