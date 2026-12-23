@@ -1,0 +1,38 @@
+name: iOS beta
+
+# Publishes the IPA that the iOS workflow already built for the parent commit.
+# Runs when the pushed commit message contains a marker such as [beta 1].
+on:
+  push:
+    branches: ['claude/adoring-faraday-m2235w']
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    if: contains(github.event.head_commit.message, '[beta ')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=$(git log -1 --format=%B | grep -oE '\[beta [0-9]+\]' | head -1 | tr -dc 0-9)
+          TAG="v$(node -p "require('./app.json').expo.version")-beta.$N"
+          BUILT=$(git rev-parse HEAD^)
+          RUN=$(gh run list --workflow ios-release.yml --commit "$BUILT" --limit 1 --json databaseId --jq '.[0].databaseId')
+          gh run download "$RUN" --name lockin-ipa --dir dist
+          cd dist
+          unzip -tq ./*.ipa
+          sha256sum ./*.ipa | tee SHA256.txt
+          {
+            echo "**Beta. The app compiles, but it has not been run on an iPhone or a simulator yet.** Please report what breaks."
+            echo
+            cat ../.github/release-notes-ios.md
+          } > ../notes.md
+          gh release create "$TAG" ./*.ipa SHA256.txt --prerelease --target "$GITHUB_SHA" \
+            --title "Lock in ${TAG#v} for iPhone" --notes-file ../notes.md

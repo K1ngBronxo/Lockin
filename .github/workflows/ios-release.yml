@@ -5,7 +5,7 @@ name: iOS unsigned IPA
 on:
   push:
     branches: ['claude/adoring-faraday-m2235w']
-    paths-ignore: ['README.md']
+    paths-ignore: ['README.md', '.github/workflows/ios-beta.yml', '.github/release-notes-ios.md']
   workflow_dispatch:
 
 concurrency:
