@@ -128,7 +128,7 @@ jobs:
           xcrun simctl spawn $ID notifyutil -p com.apple.BiometricKit.enrollmentChanged
           (while sleep 2; do xcrun simctl spawn $ID notifyutil -p com.apple.BiometricKit_Sim.pearl.match; done) & FACE=$!
           FAILED=0
-          run() { (cd shots && ../maestro/bin/maestro --device $ID test --debug-output ../debug ../.maestro/$1.yaml) || { FAILED=1; xcrun simctl io $ID screenshot shots/fail-$1.png; maestro/bin/maestro --device $ID hierarchy 2>/dev/null | grep -E '"(accessibilityText|text|title)" : "[^"]' | sort -u | cut -c1-120 | head -60; }; } }
+          run() { (cd shots && ../maestro/bin/maestro --device $ID test --debug-output ../debug ../.maestro/$1.yaml) || { FAILED=1; xcrun simctl io $ID screenshot shots/fail-$1.png; maestro/bin/maestro --device $ID hierarchy 2>/dev/null | grep -E '"(accessibilityText|text|title)" : "[^"]' | sort -u | cut -c1-120 | head -60; }; }
           run main
           run settings
           kill $SERVER; sleep 1; serve
